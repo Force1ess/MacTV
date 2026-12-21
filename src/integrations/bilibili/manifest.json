@@ -54,7 +54,9 @@
   "playbackDomains": [
     "bilivideo.com",
     "bilivideo.cn",
-    "akamaized.net"
+    "akamaized.net",
+    "edge.mountaintoys.cn",
+    "yirujs.com"
   ],
   "playbackReferer": "https://www.bilibili.com/",
   "artworkDomains": [
@@ -70,5 +72,7 @@
   "localizedNames": {
     "en": "Bilibili",
     "zh-Hans": "哔哩哔哩"
-  }
+  },
+  "requestReferer": "https://www.bilibili.com/",
+  "requestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 }

@@ -29,6 +29,10 @@ extension PluginSession {
       changed = true
     }
     guard changed else { return nil }
+    if cookieExpiries != nil {
+      let activeExpiries = expiries.filter { $0.value > now }
+      if !activeExpiries.isEmpty { expiries = activeExpiries }
+    }
     let header = values.keys.sorted().map { "\($0)=\(values[$0]!)" }.joined(separator: "; ")
     guard header.utf8.count <= 16000 else { return nil }
     return PluginSession(pluginID: pluginID, domains: domains, cookie: header,

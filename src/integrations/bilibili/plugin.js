@@ -122,7 +122,7 @@ const plugin = {
       const useDash = input.transport !== 'progressive';
       const r = /** @type {{code: number, data: {dash?: {video?: BiliDashTrack[], audio?: BiliDashTrack[]}, durl?: {url: string, backup_url?: string[]}[], quality: number, support_formats?: {quality: number, new_description?: string, display_desc?: string, need_login?: boolean, need_vip?: boolean}[]}}} */ (host.fetchJSON('https://api.bilibili.com/x/player/playurl?bvid=' + bvid + '&cid=' + cid + '&qn=' + requestedQuality + '&fnval=' + (useDash ? 144 : 0) + '&fnver=0&fourk=1&platform=' + (useDash ? 'pc' : 'html5') + '&high_quality=1', {authenticated: host.sessionAvailable}));
       if (r.code !== 0) throw Error('获取播放地址失败：' + r.code);
-      const headers = {'Referer': 'https://www.bilibili.com/', 'User-Agent': 'Mozilla/5.0 MTVPrototype/0.1'};
+      const headers = {'Referer': 'https://www.bilibili.com/', 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'};
       if (r.data.dash) {
         const compatible = (r.data.dash.video || []).filter(v => Number.isInteger(v.id) && v.id > 0 && v.id <= 120 && (v.codecid === undefined || v.codecid === 7) &&
           Number.isFinite(v.height) && (v.height || 0) > 0 && (v.height || 0) <= 8192 && mediaURL(v));
@@ -291,12 +291,22 @@ function partContinuation(bvid, cid, parts, info) {
  * @param {BiliDashTrack} track */
 function mediaURL(track) {
   const candidates = [track.baseUrl || track.base_url || '', ...(track.backupUrl || track.backup_url || [])];
+  let best = '';
+  let bestRank = 99;
   for (const candidate of candidates) {
     if (typeof candidate !== 'string') continue;
     const url = candidate.replace(/^http:/, 'https:');
-    if (/^https:\/\/(?:[a-zA-Z0-9-]+\.)*(?:bilivideo\.com|bilivideo\.cn|akamaized\.net)(?::443)?\//.test(url)) return url;
+    const match = url.match(/^https:\/\/((?:[a-zA-Z0-9-]+\.)*(?:bilivideo\.com|bilivideo\.cn|akamaized\.net|edge\.mountaintoys\.cn))(?::443)?\//);
+    if (!match) continue;
+    const host = match[1].toLowerCase();
+    const rank = host.includes('mirrorhw') ? 3 : (host.includes('.mcdn.') || host.endsWith('edge.mountaintoys.cn')) ? 2 : 1;
+    if (rank < bestRank) {
+      best = url;
+      bestRank = rank;
+      if (rank === 1) break;
+    }
   }
-  return '';
+  return best;
 }
 
 /** @param {string} text */

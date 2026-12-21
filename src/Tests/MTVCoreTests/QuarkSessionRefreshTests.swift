@@ -27,6 +27,15 @@ struct QuarkSessionRefreshTests {
     #expect(refreshed.cookieExpiries?["__pus"] == now + 7200)
     #expect(refreshed.authIdentity == original.authIdentity)
   }
+  @Test func staleCompanionCookieExpiryDoesNotPinRefreshedQuarkSessionInThePast() throws {
+    let original = PluginSession(pluginID: "mtv.quark", domains: ["drive.quark.cn"], cookie: "__kps=k; __pus=p; __puus=old; __uid=u",
+      expiresAt: now - 86400, cookieExpiries: ["__kps": now - 86400, "__pus": now - 86400, "__uid": now - 86400, "__puus": now + 5])
+    let refreshed = try #require(original.refreshingQuarkCookies(from: response(), now: now))
+    #expect(refreshed.cookie.contains("__puus=refreshed-fixture"))
+    #expect((refreshed.expiresAt ?? 0) > now + 3500)
+    #expect(refreshed.cookieExpiries?["__pus"] == nil)
+    #expect((refreshed.cookieExpiries?["__puus"] ?? 0) > now + 3500)
+  }
   @Test func unrelatedOriginsErrorsAndUnknownLegacyExpiriesCannotExtendSession() throws {
     let legacy = PluginSession(pluginID: "mtv.quark", domains: ["drive.quark.cn"], cookie: "__pus=fixture", expiresAt: now + 5)
     #expect(legacy.refreshingQuarkCookies(from: response("example.com")) == nil)
