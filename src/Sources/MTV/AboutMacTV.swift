@@ -112,27 +112,27 @@ struct AboutMacTVPanel: View {
       TVPopupBackdrop()
       VStack(alignment: .leading, spacing: 14) {
         HStack(alignment: .firstTextBaseline) {
-          Text(controller.page == .credits ? L("About MacTV") : controller.page == .licenses ? L("Open-source licenses") : controller.activeNotice?.title ?? "")
-            .font(.system(size: 36, weight: .bold)).lineLimit(2)
+          Text(controller.page == .credits ? L("关于 MacTV") : controller.page == .licenses ? L("开源许可") : controller.activeNotice?.title ?? "")
+            .font(.system(size: 32, weight: .bold)).lineLimit(2)
           Spacer()
           if controller.page == .credits { Text(controller.version).font(.title3).foregroundStyle(.secondary) }
         }
         if controller.page == .credits {
-          Text(L("A home for your films, music and photos on the big screen.")).font(.title3).foregroundStyle(.secondary)
+          Text(L("客厅大屏媒体中心")).font(.system(size: 17)).foregroundStyle(.secondary)
           row(0) {
-            VStack(alignment: .leading, spacing: 14) {
-              if let logo = controller.logo { Image(nsImage: logo).resizable().scaledToFit().frame(width: 180, height: 24) }
+            VStack(alignment: .leading, spacing: 10) {
+              if let logo = controller.logo { Image(nsImage: logo).resizable().scaledToFit().frame(width: 160, height: 22) }
               else { Text("TMDB").font(.title3.bold()) }
               Text("This product uses the TMDB API but is not endorsed or certified by TMDB.")
-                .font(.system(size: 17)).fixedSize(horizontal: false, vertical: true)
+                .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
           }
-          row(1) { VStack(alignment: .leading, spacing: 7) {
+          row(1) { VStack(alignment: .leading, spacing: 5) {
             Text("TVmaze").font(.title3.bold())
-            Text(L("TV information from TVmaze, licensed under CC BY-SA. Open TVmaze →")).font(.system(size: 17))
+            Text(L("剧集资料来自 TVmaze（CC BY-SA）")).font(.system(size: 15)).foregroundStyle(.secondary)
           } }
-          row(2) { Label(L("Open-source licenses"), systemImage: "doc.text").font(.title3) }
-          row(3) { Label(L("MacTV on GitHub"), systemImage: "arrow.up.right.square").font(.title3) }
+          row(2) { Label(L("开源许可"), systemImage: "doc.text").font(.title3) }
+          row(3) { Label(L("GitHub 主页"), systemImage: "arrow.up.right.square").font(.title3) }
         } else if controller.page == .licenses {
           ScrollViewReader { proxy in
             ScrollView {
@@ -144,8 +144,6 @@ struct AboutMacTVPanel: View {
             }.onChange(of: controller.selection) { _, index in withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(index, anchor: .center) } }
           }
         } else { NoticeText(controller: controller).frame(maxHeight: .infinity) }
-        Text(controller.page == .document ? L("↑ ↓ Scroll · Esc / Backspace Back") : L("↑ ↓ Move · Return Open · Esc / Backspace Back"))
-          .font(.system(size: 16)).foregroundStyle(.secondary)
       }.padding(32).frame(width: 880, height: 650).tvPopupSurface(radius: 28)
     }.foregroundStyle(.primary)
   }

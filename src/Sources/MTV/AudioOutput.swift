@@ -83,16 +83,23 @@ enum AudioOutputHardware {
     }
     return device
   }
-  static func needsApplicationVolume() -> Bool {
-    guard let device = (try? resolve()) ?? devices().first(where: \.systemDefault) else { return false }
-    if !device.systemDefault { return true }
+  static func targetVolumeContext() -> (isSystemDefault: Bool, hasHardwareVolume: Bool) {
+    guard let device = (try? resolve()) ?? devices().first(where: \.systemDefault) else { return (true, true) }
+    var hasHardware = false
     for element in 0...2 {
       var property = address(kAudioDevicePropertyVolumeScalar, output: true)
       property.mElement = AudioObjectPropertyElement(element)
       var settable: DarwinBoolean = false
-      if AudioObjectIsPropertySettable(device.id, &property, &settable) == noErr, settable.boolValue { return false }
+      if AudioObjectIsPropertySettable(device.id, &property, &settable) == noErr, settable.boolValue {
+        hasHardware = true
+        break
+      }
     }
-    return true
+    return (device.systemDefault, hasHardware)
+  }
+  static func needsApplicationVolume() -> Bool {
+    let context = targetVolumeContext()
+    return !context.isSystemDefault || !context.hasHardwareVolume
   }
   /// Metadata only: observe this process's running output and device list.
   /// Does not install a tap, open a device or inspect another app's audio.

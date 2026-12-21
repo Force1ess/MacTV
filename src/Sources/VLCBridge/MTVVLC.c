@@ -280,7 +280,7 @@ MTVVLCStats mtv_vlc_stats(MTVVLC *value) {
   return result;
 }
 int mtv_vlc_set_output(MTVVLC *value, const char *device, int volume) {
-  if (!value || !value->player || volume < 0 || volume > 100) return -1;
+  if (!value || !value->player || volume < 0 || volume > 200) return -1;
   if (device) {
     if (!*device || strlen(device) > 10 || strspn(device, "0123456789") != strlen(device)) return -1;
   }

@@ -54,7 +54,7 @@ struct PlaybackTrackMenu { var options: [PlaybackTrackOption]; let selectedID: I
       }
     }
   }
-  func move(_ step: Int) { guard !loading, !busy else { return }; selection = min(max(0, selection + step), options.count) }
+  func move(_ step: Int) { guard !loading, !busy else { return }; selection = min(max(0, selection + step), max(0, options.count - 1)) }
   func activate() {
     guard !busy else { return }
     guard !loading, options.indices.contains(selection), let apply else { close(); return }
@@ -66,7 +66,7 @@ struct PlaybackTrackMenu { var options: [PlaybackTrackOption]; let selectedID: I
       guard generation == attempt, isPresented, !Task.isCancelled else { return }
       busy = false
       if accepted { close() }
-      else { message = L("未能应用此\(kind.title)。可以重新选择或返回播放。") }
+      else { message = L("未能切换\(kind.title)") }
     }
   }
   func isSelected(_ option: PlaybackTrackOption) -> Bool {

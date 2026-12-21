@@ -59,11 +59,9 @@ extension AppModel {
   func handleNavigationCustomization(_ action: InputAction) {
     switch action {
     case .up, .left: navigationCustomizationIndex = max(0, navigationCustomizationIndex - 1)
-    case .down, .right: navigationCustomizationIndex = min(TVNavigationTab.customizable.count, navigationCustomizationIndex + 1)
+    case .down, .right: navigationCustomizationIndex = min(TVNavigationTab.customizable.count - 1, navigationCustomizationIndex + 1)
     case .select:
-      guard TVNavigationTab.customizable.indices.contains(navigationCustomizationIndex) else {
-        navigationCustomizationVisible = false; return
-      }
+      guard TVNavigationTab.customizable.indices.contains(navigationCustomizationIndex) else { return }
       let tab = TVNavigationTab.customizable[navigationCustomizationIndex]
       setNavigationTab(tab, enabled: !navigationTabs.contains(tab))
     case .home: navigationCustomizationVisible = false; navigate(.home)
@@ -75,25 +73,35 @@ extension AppModel {
 struct TVNavigationPanel: View {
   @ObservedObject var model: AppModel
   var body: some View {
-    TVDialog(title: "顶部导航", symbol: "rectangle.topthird.inset.filled") {
-      VStack(spacing: 10) {
-        ForEach(Array(TVNavigationTab.customizable.enumerated()), id: \.element) { index, tab in
-          TVButton(selected: model.navigationCustomizationIndex == index,
-            action: { model.navigationCustomizationIndex = index; model.handleNavigationCustomization(.select) },
-            hover: { model.navigationCustomizationIndex = index }) {
-            HStack {
-              Text(tab.title)
-              Spacer()
-              Image(systemName: model.navigationTabs.contains(tab) ? "checkmark.circle.fill" : "circle")
-            }.font(.system(size: 22, weight: .medium)).padding(18)
+    ZStack {
+      TVPopupBackdrop()
+      VStack(alignment: .leading, spacing: 18) {
+        HStack {
+          Text(L("顶部导航")).font(.system(size: 30, weight: .bold))
+          Spacer()
+          Button { model.navigationCustomizationVisible = false } label: {
+            Image(systemName: "xmark")
+              .font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
+              .frame(width: 36, height: 36).background(.primary.opacity(0.08), in: Circle())
+          }.buttonStyle(.plain).focusable(false).accessibilityLabel(L("关闭"))
+        }
+        VStack(spacing: 10) {
+          ForEach(Array(TVNavigationTab.customizable.enumerated()), id: \.element) { index, tab in
+            let enabled = model.navigationTabs.contains(tab)
+            TVButton(selected: model.navigationCustomizationIndex == index,
+              action: { model.navigationCustomizationIndex = index; model.handleNavigationCustomization(.select) },
+              hover: { model.navigationCustomizationIndex = index }) {
+              HStack {
+                Text(tab.title)
+                Spacer()
+                Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
+                  .foregroundStyle(enabled ? .primary : .secondary)
+              }.font(.system(size: 20, weight: .medium)).padding(.horizontal, 20).frame(height: 58)
+                .background(.primary.opacity(enabled ? 0.1 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
           }
         }
-        TVButton(selected: model.navigationCustomizationIndex == TVNavigationTab.customizable.count,
-          action: { model.navigationCustomizationVisible = false },
-          hover: { model.navigationCustomizationIndex = TVNavigationTab.customizable.count }) {
-          Text(L("完成")).font(.system(size: 22, weight: .medium)).padding(18).frame(maxWidth: .infinity, alignment: .leading)
-        }
-      }
+      }.padding(30).frame(width: 560).tvPopupSurface(radius: 28)
     }
   }
 }

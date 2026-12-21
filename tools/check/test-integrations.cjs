@@ -100,14 +100,15 @@ assert.equal(laterVideo.result.items.length, 1);
 assert.equal(laterVideo.result.next, undefined);
 checks.quarkFilteredPagesKeepAdvancingToLaterVideo = true;
 const quarkVideo = invoke('quark', 'resolve', {reference: 'video123'}, [{status: 200, code: 0, data: {video_list: [
-  {resolution: '4k', video_info: {url: 'https://media.quark.cn/4k.m3u8', height: 2160}},
-  {resolution: 'super', accessable: false, video_info: {url: 'https://media.quark.cn/denied.m3u8', height: 1080}},
-  {resolution: 'super', video_info: {url: 'https://attacker.test/leak.m3u8', height: 1080}},
-  {resolution: 'high', video_info: {url: 'https://media.quark.cn/720.m3u8', height: 720}},
-  {resolution: 'super', video_info: {url: 'https://media.quark.cn/1080.m3u8', height: 1080}}
+  {resolution: '4k', video_info: {url: 'https://video-h-fkad-zb.drive.quark.cn/4k.mp4', height: 2160}},
+  {resolution: 'super', accessable: false, video_info: {url: 'https://video-h-fkad-zb.drive.quark.cn/denied.mp4', height: 1080}},
+  {resolution: 'super', video_info: {url: 'https://attacker.test/leak.mp4', height: 1080}},
+  {resolution: 'high', video_info: {url: 'https://video-h-fkad-zb.drive.quark.cn/720.mp4', height: 720}},
+  {resolution: 'super', video_info: {url: 'https://video-h-fkad-zb.drive.quark.cn/1080.mp4', height: 1080}}
 ]}}], true);
 assert.equal(quarkVideo.result.quality, 1080);
-assert.equal(quarkVideo.result.url, 'https://media.quark.cn/1080.m3u8');
+assert.equal(quarkVideo.result.url, 'https://video-h-fkad-zb.drive.quark.cn/1080.mp4');
+assert.equal(quarkVideo.requests.length, 1);
 assert.equal(quarkVideo.result.headers.Referer, 'https://pan.quark.cn/');
 assert.equal(quarkVideo.result.headers.Cookie, undefined);
 assert.equal(quarkVideo.result.headers.Authorization, undefined);
@@ -117,9 +118,36 @@ assert.equal(quarkVideo.requestOptions[0].body.fid, 'video123');
 assert.equal(new URL(quarkVideo.requests[0]).pathname, '/1/clouddrive/file/v2/play');
 assert.equal(quarkVideo.requestOptions[0].body.supports, 'fmp4');
 assert.ok(!quarkVideo.requests[0].includes('/play/project'));
+const quarkHLSFallback = invoke('quark', 'resolve', {reference: 'video123'}, [
+  {status: 200, code: 0, data: {video_list: [
+    {resolution: 'high', video_info: {url: 'https://video-h-fkad-zb.drive.quark.cn/720.m3u8', height: 720}},
+    {resolution: 'super', video_info: {url: 'https://video-h-fkad-zb.drive.quark.cn/1080.m3u8', height: 1080}}
+  ]}},
+  {status: 200, code: 0, data: [{fid: 'video123', download_url: 'https://dl-pc-zb.pds.quark.cn/video123.mkv'}]}
+], true);
+assert.equal(quarkHLSFallback.result.url, 'https://dl-pc-zb.pds.quark.cn/video123.mkv');
+assert.equal(quarkHLSFallback.result.quality, 1080);
+assert.equal(quarkHLSFallback.result.headers.Cookie, undefined);
+assert.equal(new URL(quarkHLSFallback.requests[1]).pathname, '/1/clouddrive/file/download');
+const quarkHLSFallbackDenied = invoke('quark', 'resolve', {reference: 'video123'}, [
+  {status: 200, code: 0, data: {video_list: [
+    {resolution: 'super', video_info: {url: 'https://video-h-fkad-zb.drive.quark.cn/1080.m3u8', height: 1080}}
+  ]}},
+  {status: 200, code: 0, data: [{fid: 'video123', download_url: 'https://attacker.test/owned.mkv'}]}
+], true);
+assert.equal(quarkHLSFallbackDenied.result.url, 'https://video-h-fkad-zb.drive.quark.cn/1080.m3u8');
+const originalQuarkPDS = invoke('quark', 'resolve', {reference: 'owned456', original: 'true'},
+  [{status: 200, code: 0, data: [{fid: 'owned456', download_url: 'https://dl-pc-zb.pds.quark.cn/owned.mkv'}]}], true);
+assert.equal(originalQuarkPDS.result.transport, 'original-matroska');
+assert.equal(originalQuarkPDS.result.url, 'https://dl-pc-zb.pds.quark.cn/owned.mkv');
+for (const badURL of ['https://drive.quark.cn/owned.mkv', 'https://pds.quark.cn/owned.mkv', 'https://other-zb.pds.quark.cn/owned.mkv']) {
+  assert.throws(() => invoke('quark', 'resolve', {reference: 'owned456', original: 'true'},
+    [{status: 200, code: 0, data: [{fid: 'owned456', download_url: badURL}]}], true), /authorize/);
+}
 assert.throws(() => invoke('quark', 'resolve', {reference: 'video123'}, [{status: 200, code: 0, data: {video_list: []}}], true), /没有可用/);
 assert.throws(() => invoke('quark', 'resolve', {reference: '../file'}, [], true), /文件编号/);
 checks.quarkResolutionSelectionDoesNotForwardCookies = true;
+checks.quarkHLSOnlyFallsBackToPDSOriginalDownload = true;
 const popular = invoke('bilibili', 'browse', {page: '2'}, [{code: 0, data: {list: [{bvid: 'BVtest', title: 'Video', owner: {name: 'Author'}, pic: 'http://i0.hdslb.com/test.jpg'}], no_more: false}}]);
 assert.equal(popular.result.next, '3'); assert.ok(popular.requests[0].includes('pn=2'));
 checks.popularPagination = true;
@@ -323,5 +351,42 @@ assert.equal(new URL(paged.requests[0]).searchParams.get('pn'), '2');
 assert.deepEqual(paged.result.items.map(item => item.id), [watchLaterVideos[20].bvid]);
 assert.equal(paged.result.next, undefined);
 checks.watchLaterUsesAccountAndPreservesOrderAcrossPages = true;
+
+const cdnRanking = invoke('bilibili', 'resolve', {reference: 'BVtest'}, [
+  {code: 0, data: {cid: 101, pages: [{cid: 101, page: 1, part: 'P1'}]}},
+  {code: 0, data: {quality: 80, dash: {
+    video: [{id: 80, codecid: 7, height: 1080, bandwidth: 2000000,
+      baseUrl: 'https://upos-sz-mirrorhw.bilivideo.com/bad.m4s',
+      backupUrl: ['https://xy123.mcdn.bilivideo.cn/mcdn.m4s', 'https://upos-sz-mirrorcos.bilivideo.com/good.m4s']}],
+    audio: [{id: 30280, codecs: 'mp4a.40.2', bandwidth: 128000,
+      baseUrl: 'https://upos-sz-mirrorhw.bilivideo.com/audio-bad.m4s',
+      backupUrl: ['https://upos-sz-mirrorcos.bilivideo.com/audio-good.m4s']}]
+  }}}
+]);
+assert.equal(cdnRanking.result.url, 'https://upos-sz-mirrorcos.bilivideo.com/good.m4s');
+assert.equal(cdnRanking.result.audioURL, 'https://upos-sz-mirrorcos.bilivideo.com/audio-good.m4s');
+const cdnFallback = invoke('bilibili', 'resolve', {reference: 'BVtest'}, [
+  {code: 0, data: {cid: 101, pages: [{cid: 101, page: 1, part: 'P1'}]}},
+  {code: 0, data: {quality: 80, dash: {
+    video: [{id: 80, codecid: 7, height: 1080, bandwidth: 2000000,
+      baseUrl: 'https://upos-sz-mirrorhw.bilivideo.com/only-hw.m4s',
+      backupUrl: ['https://attacker.invalid/evil.m4s', 'https://xy123.mcdn.bilivideo.cn/mcdn.m4s']}],
+    audio: [{id: 30280, codecs: 'mp4a.40.2', bandwidth: 128000,
+      baseUrl: 'https://upos-sz-mirrorhw.bilivideo.com/only-hw-audio.m4s'}]
+  }}}
+]);
+assert.equal(cdnFallback.result.url, 'https://xy123.mcdn.bilivideo.cn/mcdn.m4s');
+assert.equal(cdnFallback.result.audioURL, 'https://upos-sz-mirrorhw.bilivideo.com/only-hw-audio.m4s');
+checks.bilibiliPrefersHealthyCDNOverMirrorHWAndMCDN = true;
+
+for (const name of ['bilibili', 'quark', 'music']) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../../src/integrations', name, 'manifest.json'), 'utf8'));
+  assert.ok(manifest.id && manifest.entry === 'plugin.js', name + ' manifest missing id/entry');
+  if (manifest.requestReferer) {
+    const refererHost = new URL(manifest.requestReferer).hostname;
+    assert.ok((manifest.domains || []).includes(refererHost), name + ' requestReferer host must be in domains: ' + refererHost);
+  }
+}
+checks.bundledIntegrationManifestsDeclareValidRequestRefererDomains = true;
 
 console.log(JSON.stringify({checks, passed: true, count: Object.keys(checks).length}, null, 2));

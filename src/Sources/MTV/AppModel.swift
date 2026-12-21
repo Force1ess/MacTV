@@ -488,10 +488,13 @@ struct LibraryScanObservation: Codable {
   @Published var playbackSpeedIndex = 1
   let playbackRates: [Float] = [0.5, 1, 1.25, 1.5, 1.75, 2]
   var playingItem: MediaItem? { playbackRetryItem }
-  @Published var playbackVolume: Float = 1
+  @Published var playbackVolume: Float = CommandLine.arguments.contains("--ui-smoke")
+    ? 1
+    : PlaybackVolumeControl.restored(UserDefaults.standard.object(forKey: PlaybackVolumeControl.preferenceKey) as? Float)
   @Published var playbackVolumeVisible = false
   @Published var playbackVolumeSelection = 1
   var lastNonzeroVolume: Float = 1
+  let avAudioBoost = AVAudioBoostController()
   private var volumeMonitor: Any?
   private var systemVolumeObserver: SystemVolumeObserver?
   var observedSystemVolume: Float? = nil
@@ -551,8 +554,8 @@ struct LibraryScanObservation: Codable {
     ([moduleTitle] + modulePath.map(\.title)).joined(separator: "  ›  ")
   }
   var modulePrimaryTitle: String {
-    if !modulePath.isEmpty { return "返回上层" }
-    return moduleSupportsSearch ? (search.isEmpty ? "搜索影片…" : search) : "刷新内容"
+    if !modulePath.isEmpty { return L("返回") }
+    return moduleSupportsSearch ? (search.isEmpty ? L("搜索") : search) : L("刷新")
   }
   func modulePrimaryAction() {
     if !modulePath.isEmpty {
@@ -647,9 +650,10 @@ struct LibraryScanObservation: Codable {
       : .automatic
     mediaRoot = ""
     if !CommandLine.arguments.contains("--ui-smoke") {
-      libraryBrowseOptions = LibraryBrowseOptions(
-        kind: LibraryBrowseKind(rawValue: UserDefaults.standard.string(forKey: "mtv.library.kind") ?? "all") ?? .all,
-        order: LibraryBrowseOrder(rawValue: UserDefaults.standard.string(forKey: "mtv.library.order") ?? "title") ?? .title)
+      libraryBrowseOptions = LibraryBrowseOptions.restored(
+        kindRaw: UserDefaults.standard.string(forKey: "mtv.library.kind"),
+        orderRaw: UserDefaults.standard.string(forKey: "mtv.library.order"),
+        reversed: UserDefaults.standard.bool(forKey: "mtv.library.reversed"))
     }
     if CommandLine.arguments.contains("--ui-smoke"),
       let index = CommandLine.arguments.firstIndex(of: "--smb-offline-test-scope"), index + 1 < CommandLine.arguments.count,
@@ -870,7 +874,8 @@ struct LibraryScanObservation: Codable {
     volumeMonitor = NSEvent.addLocalMonitorForEvents(matching: .systemDefined) { [weak self] event in
       guard let self, NSApp.isActive, NSApp.keyWindow?.attachedSheet == nil,
         (self.playbackPresented || self.nativeMedia.item?.kind == .audio), event.subtype.rawValue == 8,
-        AudioOutputHardware.needsApplicationVolume(), self.observedSystemVolume == nil else { return event }
+        AudioOutputHardware.needsApplicationVolume(),
+        (self.observedSystemVolume == nil || !AudioOutputHardware.targetVolumeContext().isSystemDefault) else { return event }
       let key = (event.data1 >> 16) & 0xffff, state = (event.data1 >> 8) & 0xff
       guard [0, 1, 7].contains(key) else { return event }
       if self.nativeMedia.item?.kind == .audio {
@@ -1292,6 +1297,7 @@ struct LibraryScanObservation: Codable {
     if !CommandLine.arguments.contains("--ui-smoke") {
       UserDefaults.standard.set(options.kind.rawValue, forKey: "mtv.library.kind")
       UserDefaults.standard.set(options.order.rawValue, forKey: "mtv.library.order")
+      UserDefaults.standard.set(options.reversed, forKey: "mtv.library.reversed")
     }
     rebuildFocus()
     if let selected, let location = visibleItems.firstIndex(where: { $0.id == selected }) {
@@ -2332,11 +2338,11 @@ struct LibraryScanObservation: Codable {
       switch action {
       case .left: playbackVolumeSelection = max(0, playbackVolumeSelection - 1)
       case .right: playbackVolumeSelection = min(2, playbackVolumeSelection + 1)
-      case .up: adjustPlaybackVolume(0.05)
-      case .down: adjustPlaybackVolume(-0.05)
+      case .up: adjustPlaybackVolume(PlaybackVolumeControl.step)
+      case .down: adjustPlaybackVolume(-PlaybackVolumeControl.step)
       case .select:
         if playbackVolumeSelection == 1 { togglePlaybackMute() }
-        else { adjustPlaybackVolume(playbackVolumeSelection == 0 ? -0.05 : 0.05) }
+        else { adjustPlaybackVolume(playbackVolumeSelection == 0 ? -PlaybackVolumeControl.step : PlaybackVolumeControl.step) }
       case .back, .menu: playbackVolumeVisible = false; showPlayerControls()
       case .home: stopPlayback()
       default: break
@@ -2347,7 +2353,7 @@ struct LibraryScanObservation: Codable {
       let accounts = plugins.filter { $0.manifest.authentication != nil }
       switch action {
       case .up, .left: accountSettingsIndex = max(0, accountSettingsIndex - 1)
-      case .down, .right: accountSettingsIndex = min(accounts.count, accountSettingsIndex + 1)
+      case .down, .right: accountSettingsIndex = min(max(0, accounts.count - 1), accountSettingsIndex + 1)
       case .select:
         if accounts.indices.contains(accountSettingsIndex) { showLogin(accounts[accountSettingsIndex]) }
         else { accountSettingsVisible = false }
@@ -3278,7 +3284,10 @@ struct LibraryScanObservation: Codable {
     do { avPlayer.audioOutputDeviceUniqueID = try AudioOutputHardware.resolve()?.uid }
     catch { notice = error.localizedDescription; return }
     avPlayer.isMuted = CommandLine.arguments.contains("--ui-smoke") && !AudioOutputHardware.audibleTest
-    avPlayer.volume = effectivePlaybackVolume
+    applyAVPlayerVolume(avPlayer, gain: effectivePlaybackVolume)
+    if !CommandLine.arguments.contains("--ui-smoke") {
+      avAudioBoost.attach(to: avItem)
+    }
     if CommandLine.arguments.contains("--ui-smoke") {
       avPlayer.volume = AudioOutputHardware.audibleTest ? 0.1 : 0
       let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [

@@ -16,7 +16,6 @@ struct SavedContentShelf: View {
       HStack {
         Text(shelf == .history ? "继续观看" : "待看片单").font(.system(size: 25, weight: .bold)).tracking(-0.5)
         Spacer()
-        Text(L("菜单键管理")).font(.system(size: 14)).foregroundStyle(.secondary)
       }
       ScrollViewReader { shelfScroll in
         ScrollView(.horizontal, showsIndicators: false) {
@@ -81,16 +80,16 @@ struct ContinueWatchingMenu: View {
   @ObservedObject var controller: ContinueWatchingController
   var body: some View {
     SavedContentMenu(title: controller.entries.first(where: { $0.id == controller.menuID })?.context.title ?? "继续观看",
-      scope: "移除只影响这排内容；再次观看后会重新出现。影片和播放进度会保留。",
-      removeTitle: "从继续观看移除", selection: $controller.menuIndex, activate: controller.activateMenu)
+      scope: "仅从列表移除，不删除影片与进度。",
+      removeTitle: "移出列表", selection: $controller.menuIndex, activate: controller.activateMenu)
   }
 }
 struct WatchlistMenu: View {
   @ObservedObject var controller: WatchlistController
   var body: some View {
     SavedContentMenu(title: controller.entries.first(where: { $0.id == controller.menuID })?.title ?? "待看片单",
-      scope: "从待看片单移除。影片、继续观看和播放进度都会保留。",
-      removeTitle: "从待看片单移除", selection: $controller.menuIndex, activate: controller.activateMenu)
+      scope: "仅从待看移除，不删除影片与进度。",
+      removeTitle: "移出待看", selection: $controller.menuIndex, activate: controller.activateMenu)
   }
 }
 

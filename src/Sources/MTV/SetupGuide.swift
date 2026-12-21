@@ -5,10 +5,10 @@ import MTVCore
 extension AppModel {
   var guideTitle: String { LT(["把影片带到大屏", "允许访问你的内容", "连接喜欢的应用", "准备好遥控和声音"][setupGuideStep]) }
   var guideDescription: String { LT([
-    "选择影片所在的文件夹或 NAS。也可以先使用在线应用，稍后再添加影片。",
-    "在“系统设置 → 隐私与安全性 → 完全磁盘访问权限”中，添加“应用程序”里的 MacTV 并开启开关，然后退出并重新打开 MacTV。此权限用于从 Chrome 导入登录，会扩大可读取的范围；普通影片播放和扫码登录不需要开启。",
-    "选择哔哩哔哩或夸克网盘，扫码或从这台 Mac 的 Chrome 导入登录。首次导入时，请按系统提示输入“登录”钥匙串密码；信任 MacTV 时可选择“始终允许”。",
-    "推荐使用遥控器或触控板。用方向键选择、确定键播放，Esc 或 Backspace 返回上一级。声音默认跟随系统，也可单独选择电视与扬声器。"
+    "添加本地文件夹或 NAS，也可直接使用在线应用。",
+    "仅从 Chrome 导入登录时需要完全磁盘访问权限；扫码和本地播放无需开启。",
+    "扫码或从 Chrome 导入哔哩哔哩、夸克网盘登录。",
+    "方向键选择，确定键播放，Esc / Backspace 返回。"
   ][setupGuideStep]) }
   var guideActions: [(String,String,String)] {
     switch setupGuideStep {
@@ -80,7 +80,7 @@ struct SetupGuide: View {
         }
         Text(model.guideTitle).font(.system(size:44,weight:.bold)).tracking(-1)
         if model.setupGuideStep == 1 {
-          Text(L("从 Chrome 导入登录时，开启完全磁盘访问后重新打开 MacTV。"))
+          Text(L("仅从 Chrome 导入登录时需要此权限。"))
             .font(.system(size: 16)).foregroundStyle(.secondary)
         }
         if model.setupGuideStep == 3 {

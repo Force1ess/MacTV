@@ -75,6 +75,7 @@ const plugin = {
         .filter(stream => stream.quality > 0 && stream.quality <= 1080 &&
           /^https:\/\/(?:[a-zA-Z0-9-]+\.)*(?:quark\.cn|quark\.com\.cn|uc\.cn)(?::443)?\//.test(stream.url))
         .sort((a, b) => b.quality - a.quality);
+      if (!candidates.length) throw Error('当前账号没有可用的 1080p 或较低清晰度流；未转发账号 Cookie 到媒体地址');
       const progressive = candidates.filter(stream => !/\.m3u8(?:$|\?)/i.test(stream.url));
       if (progressive.length) {
         return {url: progressive[0].url, quality: progressive[0].quality,
@@ -82,11 +83,11 @@ const plugin = {
             'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15'},
           note: '夸克网盘 · ' + progressive[0].quality + 'p'};
       }
-      const fallbackDownloadURL = fetchDownloadURL();
+      let fallbackDownloadURL = null;
+      try { fallbackDownloadURL = fetchDownloadURL(); } catch (_) { fallbackDownloadURL = null; }
       if (fallbackDownloadURL) {
-        return {url: fallbackDownloadURL, headers: desktopHeaders, note: '夸克网盘 · 原画'};
+        return {url: fallbackDownloadURL, quality: candidates[0].quality, headers: desktopHeaders, note: '夸克网盘 · 原画'};
       }
-      if (!candidates.length) throw Error('当前账号没有可用的 1080p 或较低清晰度流；未转发账号 Cookie 到媒体地址');
       return {url: candidates[0].url, quality: candidates[0].quality,
         headers: {'Referer': 'https://pan.quark.cn/',
           'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15'},

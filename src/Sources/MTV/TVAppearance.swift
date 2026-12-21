@@ -77,11 +77,10 @@ extension AppModel {
   func handleAppearance(_ action: InputAction) {
     switch action {
     case .up, .left: appearanceSelection = max(0, appearanceSelection - 1)
-    case .down, .right: appearanceSelection = min(5, appearanceSelection + 1)
+    case .down, .right: appearanceSelection = min(4, appearanceSelection + 1)
     case .select:
       if appearanceSelection < 3 { setAppearance(TVAppearance.allCases[appearanceSelection]) }
-      else if appearanceSelection < 5 { setGlass(appearanceSelection == 3) }
-      else { appearanceVisible = false }
+      else { setGlass(appearanceSelection == 3) }
     default: break
     }
   }
@@ -92,21 +91,54 @@ struct TVAppearancePanel: View {
   var body: some View {
     ZStack {
       TVPopupBackdrop()
-      VStack(alignment: .leading, spacing: 14) {
-        Text("外观").font(.system(size: 34, weight: .bold))
-        ForEach(0..<6, id: \.self) { index in
-          TVButton(selected: model.appearanceSelection == index,
-            action: { model.appearanceSelection = index; model.handleAppearance(.select) },
-            hover: { model.appearanceSelection = index }) {
-            HStack {
-              Text(index < 3 ? TVAppearance.allCases[index].title : ["玻璃效果", "简洁效果", "返回设置"][index - 3])
-              Spacer()
-              if (index < 3 && TVAppearance.allCases[index] == model.appearance)
-                || (index == 3 && model.glassEnabled) || (index == 4 && !model.glassEnabled) { Image(systemName: "checkmark") }
-            }.font(.system(size: 21, weight: .medium)).padding(17)
+      VStack(alignment: .leading, spacing: 20) {
+        HStack {
+          Text(L("外观")).font(.system(size: 30, weight: .bold))
+          Spacer()
+          Button { model.appearanceVisible = false } label: {
+            Image(systemName: "xmark")
+              .font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
+              .frame(width: 36, height: 36).background(.primary.opacity(0.08), in: Circle())
+          }.buttonStyle(.plain).focusable(false).accessibilityLabel(L("关闭"))
+        }
+        VStack(alignment: .leading, spacing: 10) {
+          Text(L("主题")).font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
+          HStack(spacing: 12) {
+            ForEach(0..<3, id: \.self) { index in
+              let item = TVAppearance.allCases[index]
+              let active = item == model.appearance
+              TVButton(selected: model.appearanceSelection == index,
+                action: { model.appearanceSelection = index; model.handleAppearance(.select) },
+                hover: { model.appearanceSelection = index }) {
+                HStack(spacing: 8) {
+                  Text(item.title)
+                  if active { Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)) }
+                }.font(.system(size: 19, weight: active ? .semibold : .medium))
+                  .frame(maxWidth: .infinity, minHeight: 54)
+                  .background(.primary.opacity(active ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+              }
+            }
           }
         }
-      }.padding(32).frame(width: 700).tvPopupSurface()
+        VStack(alignment: .leading, spacing: 10) {
+          Text(L("材质")).font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
+          HStack(spacing: 12) {
+            ForEach(3..<5, id: \.self) { index in
+              let active = (index == 3 && model.glassEnabled) || (index == 4 && !model.glassEnabled)
+              TVButton(selected: model.appearanceSelection == index,
+                action: { model.appearanceSelection = index; model.handleAppearance(.select) },
+                hover: { model.appearanceSelection = index }) {
+                HStack(spacing: 8) {
+                  Text(index == 3 ? L("玻璃") : L("简洁"))
+                  if active { Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)) }
+                }.font(.system(size: 19, weight: active ? .semibold : .medium))
+                  .frame(maxWidth: .infinity, minHeight: 54)
+                  .background(.primary.opacity(active ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+              }
+            }
+          }
+        }
+      }.padding(30).frame(width: 660).tvPopupSurface(radius: 28)
     }
   }
 }

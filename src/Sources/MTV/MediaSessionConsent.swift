@@ -25,14 +25,12 @@ extension AppModel {
     case .select:
       guard mediaSessionConsentSelection == 0 else { mediaSessionConsent = nil; return }
       guard pending.requestID == playbackRequestID, pending.pluginID == "mtv.quark", FirstPartyMediaScope.isQuarkPlaybackHost(pending.host) else { mediaSessionConsent = nil; return }
-      do {
-        if CommandLine.arguments.contains("--ui-smoke") { testMediaSessionApprovals.insert(pending.pluginID + "@" + pending.host) }
-        else { MediaSessionApprovalStore().approveQuarkPlaybackService() }
-        revokedMediaSessionScopes.remove(pending.pluginID + "@" + pending.host)
-        mediaSessionConsent = nil
-        if pending.item.kind == .photo { openNativeMedia(pending.item) }
-        else { play(pending.item, fromBeginning: pending.fromBeginning) }
-      } catch { mediaSessionConsent = nil; notice = error.localizedDescription }
+      if CommandLine.arguments.contains("--ui-smoke") { testMediaSessionApprovals.insert(pending.pluginID + "@" + pending.host) }
+      else { MediaSessionApprovalStore().approveQuarkPlaybackService() }
+      revokedMediaSessionScopes.remove(pending.pluginID + "@" + pending.host)
+      mediaSessionConsent = nil
+      if pending.item.kind == .photo { openNativeMedia(pending.item) }
+      else { play(pending.item, fromBeginning: pending.fromBeginning) }
     case .back, .menu: mediaSessionConsent = nil
     case .home: mediaSessionConsent = nil; handle(.home)
     default: break
@@ -44,17 +42,21 @@ struct MediaSessionConsentPanel: View {
   @ObservedObject var model: AppModel
   var body: some View {
     if let pending = model.mediaSessionConsent {
-      TVDialog(title: L("Use Quark sign-in"), subtitle: L("Quark needs your current sign-in to open this item."), symbol: "play.shield", brand: "mtv.quark") {
-        VStack(alignment: .leading, spacing: 18) {
-          Text(L("Allow MacTV to use your sign-in only for Quark's official media services. Sign-in data stays in the native app."))
-            .font(.system(size: 19)).fixedSize(horizontal: false, vertical: true)
-          Text(pending.host).font(.system(size: 15, design: .monospaced)).foregroundStyle(.secondary)
-          ForEach(0..<2) { index in
-            TVButton(selected: model.mediaSessionConsentSelection == index,
-              action: { model.mediaSessionConsentSelection = index; model.handle(.select) },
-              hover: { model.mediaSessionConsentSelection = index }) {
-              Text(index == 0 ? L("Allow and Open") : L("Not Now")).font(.system(size: 21, weight: .medium))
-                .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+      TVDialog(title: L("授权夸克播放"), subtitle: L("使用当前夸克登录态读取媒体"), symbol: "play.shield", brand: "mtv.quark") {
+        VStack(alignment: .leading, spacing: 16) {
+          Text(L("仅用于夸克官方媒体服务，登录信息保存在本机。"))
+            .font(.system(size: 18)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          Text(pending.host).font(.system(size: 13, design: .monospaced)).foregroundStyle(.tertiary)
+          HStack(spacing: 14) {
+            ForEach(0..<2, id: \.self) { index in
+              TVButton(selected: model.mediaSessionConsentSelection == index,
+                action: { model.mediaSessionConsentSelection = index; model.handle(.select) },
+                hover: { model.mediaSessionConsentSelection = index }) {
+                Text(index == 0 ? L("允许并打开") : L("暂不"))
+                  .font(.system(size: 20, weight: index == 0 ? .semibold : .medium))
+                  .frame(maxWidth: .infinity, minHeight: 54)
+                  .background(.primary.opacity(index == 0 ? 0.14 : 0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+              }
             }
           }
         }

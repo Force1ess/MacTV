@@ -84,7 +84,14 @@ struct TVButton<Content: View>: View {
         selected && showsFocusRing ? Color.primary.opacity(contrast == .increased ? 0.32 : 0.18) : .clear,
         in: RoundedRectangle(cornerRadius: 16, style: .continuous)
       )
-      .brightness(selected && showsFocusRing && subtleFocus ? 0.08 : 0)
+      .overlay(
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+          .strokeBorder(
+            Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.85 : 0.72) : 0),
+            lineWidth: subtleFocus ? 2.5 : 2
+          )
+      )
+      .brightness(selected && showsFocusRing && subtleFocus ? 0.06 : 0)
       .scaleEffect(selected && showsFocusRing && subtleFocus && !reduceMotion ? 1.025 : 1)
       .shadow(color: .black.opacity(selected && showsFocusRing ? 0.25 : 0), radius: 12, y: 6)
       .animation(
@@ -105,7 +112,7 @@ struct RootView: View {
       ZStack(alignment: .top) {
         ink.ignoresSafeArea()
         VStack(spacing: 0) {
-          navigation.padding(.horizontal, 64).padding(.top, 24).padding(.bottom, 20)
+          navigation.padding(.horizontal, 64).padding(.top, 16).padding(.bottom, 12)
             .background(ink)
           if let error = model.sourceError, model.section != .settings {
             Label(error, systemImage: "exclamationmark.circle")
@@ -121,9 +128,9 @@ struct RootView: View {
           }
           ScrollViewReader { scroll in
             ScrollView {
-              VStack(alignment: .leading, spacing: model.section == .settings ? 24 : 40) {
+              VStack(alignment: .leading, spacing: model.section == .home ? 34 : 20) {
                 if model.section == .home {
-                  hero.foregroundStyle(.white).frame(height: max(390, min(560, canvas.height * 0.54)))
+                  hero.foregroundStyle(.white).frame(height: max(380, min(540, canvas.height * 0.52)))
                     .padding(.horizontal, -64)
                   appRow
                   if !model.continueWatching.entries.isEmpty { ContinueWatchingRow(model: model) }
@@ -137,7 +144,7 @@ struct RootView: View {
                       .font(.system(size: 16)).foregroundStyle(.secondary)
                   }
                 } else {
-                  sectionHeading.padding(.top, model.section == .settings ? 0 : 30)
+                  sectionHeading.padding(.top, model.section == .settings ? 6 : 8)
                 }
                 if model.section == .home || model.section == .library || model.section == .bilibili
                 {
@@ -297,14 +304,12 @@ struct RootView: View {
         ], startPoint: .top, endPoint: .bottom)
       VStack(alignment: .leading, spacing: 20) {
         Spacer(minLength: 0)
-        Text(L("精选推荐")).font(.system(size: 15, weight: .semibold)).foregroundStyle(
-          .white.opacity(0.75))
-        Text(model.selectedHero?.title ?? L("属于你的大银幕。"))
-          .font(.system(size: 58, weight: .bold)).tracking(-2).lineSpacing(2).lineLimit(2)
+        Text(model.selectedHero?.title ?? L("MacTV"))
+          .font(.system(size: 54, weight: .bold)).tracking(-1.8).lineSpacing(2).lineLimit(2)
           .shadow(color: .black.opacity(0.35), radius: 15, y: 4)
-        Text(model.selectedHero?.overview ?? L("用遥控器发现影片，用原生体验连接你的内容。"))
-          .font(.system(size: 18, weight: .medium)).foregroundStyle(.white.opacity(0.8))
-          .lineSpacing(5).lineLimit(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 570, alignment: .leading)
+        Text(model.selectedHero?.overview ?? L("添加本地文件夹或 NAS 开始观影"))
+          .font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+          .lineSpacing(4).lineLimit(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 560, alignment: .leading)
         HStack(spacing: 12) {
           Button {
             if let item = model.selectedHero { model.activateCard(item) }
@@ -312,18 +317,16 @@ struct RootView: View {
             else { model.presentSourceSetup() }
           } label: {
             Label(
-              LT(model.selectedHero == nil ? (model.needsSMBReconnect ? "连接 NAS" : "添加影片来源") : (model.selectedHero?.isLibraryCollection == true ? "浏览剧集" : "播放影片")),
+              LT(model.selectedHero == nil ? (model.needsSMBReconnect ? "连接 NAS" : "添加来源") : (model.selectedHero?.isLibraryCollection == true ? "浏览剧集" : "播放")),
               systemImage: "play.fill"
             ).font(.system(size: 17, weight: .semibold))
-              .foregroundStyle(.black).padding(.horizontal, 28).padding(.vertical, 16).background(
+              .foregroundStyle(.black).padding(.horizontal, 28).padding(.vertical, 15).background(
                 .white, in: Capsule())
           }.buttonStyle(.plain).focusable(false)
             .scaleEffect(model.focus.row == 1 && !reduceMotion ? 1.05 : 1)
             .shadow(color: .white.opacity(model.focus.row == 1 ? 0.22 : 0), radius: 16)
             .tvPointerFocus { model.focus.select(row: 1, column: 0) }
-          Text(L("你的影片库")).font(.system(size: 14, weight: .medium)).foregroundStyle(
-            .white.opacity(0.6))
-        }.padding(.top, 4)
+        }.padding(.top, 2)
       }.padding(.leading, 64).padding(.bottom, 28).frame(
         maxWidth: 800, maxHeight: .infinity, alignment: .bottomLeading)
     }.clipped().id("row-1")
@@ -416,13 +419,13 @@ struct RootView: View {
     }.frame(width: 220)
   }
   private var moduleUtilities: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: 10) {
       moduleUtility(model.modulePrimaryTitle,
         symbol: !model.modulePath.isEmpty ? "arrow.uturn.backward" : model.moduleSupportsSearch ? "magnifyingglass" : "arrow.clockwise", column: 0) {
         model.modulePrimaryAction()
       }
       if model.moduleSupportsLookup {
-        moduleUtility(L("打开视频编号"), symbol: "link", column: model.moduleLookupColumn) {
+        moduleUtility(L("视频号"), symbol: "link", column: model.moduleLookupColumn) {
           model.showModuleLookup()
         }
       }
@@ -439,33 +442,43 @@ struct RootView: View {
     TVButton(selected: model.focus.row == model.moduleToolbarRow && model.focus.column == column,
       action: action, hover: { model.focus.select(row: model.moduleToolbarRow, column: column) }) {
       Label(title, systemImage: symbol).font(.system(size: 16, weight: .medium))
-        .lineLimit(1).padding(.horizontal, 14).padding(.vertical, 9)
+        .lineLimit(1).padding(.horizontal, 16).padding(.vertical, 10)
+        .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+  }
+  private func toolbarChip(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void, hover: @escaping () -> Void) -> some View {
+    TVButton(selected: selected, action: action, hover: hover) {
+      Label(title, systemImage: symbol)
+        .font(.system(size: 17, weight: .medium))
+        .lineLimit(1)
+        .padding(.horizontal, 18).frame(height: 48)
+        .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
   }
   var sectionHeading: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      HStack(spacing: 16) {
-      if model.section == .bilibili, let id = model.activePlugin?.id, let icon = BrandIcon.image(id) {
-        Image(nsImage: icon).resizable().scaledToFit().frame(width: 44, height: 44)
-      }
-      Text(
-        model.section == .bilibili
-          ? model.moduleTitle
-          : (model.section == .library
-            ? model.libraryPath.last?.title ?? model.section.rawValue : model.section.rawValue)
-      ).font(
-        .system(size: 44, weight: .bold)
-      ).tracking(-1.5)
-        if model.hasModuleSubnavigation {
-          Spacer(minLength: 20)
+    VStack(alignment: .leading, spacing: 14) {
+      if model.hasModuleSubnavigation {
+        HStack(spacing: 14) {
+          if !model.modulePath.isEmpty {
+            Text(model.moduleLocationTitle).font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+          } else if let id = model.activePlugin?.id, let icon = BrandIcon.image(id) {
+            Image(nsImage: icon).resizable().scaledToFit().frame(width: 28, height: 28).clipShape(RoundedRectangle(cornerRadius: 7))
+            Text(model.moduleTitle).font(.system(size: 22, weight: .bold))
+          }
+          Spacer(minLength: 16)
           moduleUtilities
         }
+      } else if model.section == .library, !model.libraryPath.isEmpty {
+        Text(([L("影片")] + model.libraryPath.map(\.title)).joined(separator: "  ›  "))
+          .font(.system(size: 22, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+      } else if model.section == .bilibili, !model.modulePath.isEmpty {
+        Text(model.moduleLocationTitle).font(.system(size: 22, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
       }
       if model.hasBilibiliTabs {
         BilibiliNavigation(model: model)
       }
       if model.section == .library || (model.section == .bilibili && !model.hasModuleSubnavigation) {
-        HStack(spacing: 18) {
+        HStack(spacing: 12) {
           TVButton(
             selected: model.focus.row == model.moduleToolbarRow && model.focus.column == 0,
             action: {
@@ -479,85 +492,62 @@ struct RootView: View {
           ) {
             Label(
               model.section == .bilibili
-                ? model.modulePrimaryTitle : (!model.hasLibrarySource ? "添加影片来源" : (model.search.isEmpty ? "搜索影片…" : model.search)),
+                ? model.modulePrimaryTitle : (!model.hasLibrarySource ? L("添加来源") : (model.search.isEmpty ? L("搜索影片…") : model.search)),
               systemImage: model.section == .bilibili && !model.modulePath.isEmpty
                 ? "arrow.uturn.backward"
                 : (model.section == .bilibili && !model.moduleSupportsSearch
                   ? "arrow.clockwise" : "magnifyingglass")
             )
-            .font(
-              .system(size: 20)
-            ).padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            .font(.system(size: 18, weight: .medium))
+            .foregroundStyle(model.search.isEmpty && model.hasLibrarySource ? .secondary : .primary)
+            .padding(.horizontal, 18).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
           }
           if model.section == .bilibili, let plugin = model.activePlugin,
             plugin.manifest.authentication != nil
           {
-            TVButton(
+            toolbarChip(model.login.accountTitle(for: plugin), symbol: "person.crop.circle",
               selected: model.focus.row == model.moduleToolbarRow && model.focus.column == 1,
-              action: { model.showLogin(plugin) }, hover: { model.focus.select(row: model.moduleToolbarRow, column: 1) }
-            ) {
-              Label(model.login.accountTitle(for: plugin), systemImage: "person.crop.circle")
-                .font(.system(size: 18, weight: .medium)).padding(20)
-            }
+              action: { model.showLogin(plugin) },
+              hover: { model.focus.select(row: model.moduleToolbarRow, column: 1) })
           }
           if model.section == .library, !model.libraryPath.isEmpty {
-            TVButton(
+            toolbarChip(L("返回"), symbol: "arrow.uturn.backward",
               selected: model.focus.row == 1 && model.focus.column == 1,
               action: { model.backLibraryCollection() },
-              hover: { model.focus.select(row: 1, column: 1) }
-            ) {
-              Label(L("返回上层"), systemImage: "arrow.uturn.backward").font(
-                .system(size: 18, weight: .medium)
-              ).padding(20)
-            }
-            TVButton(
+              hover: { model.focus.select(row: 1, column: 1) })
+            toolbarChip(L("匹配信息"), symbol: "wand.and.stars",
               selected: model.focus.row == 1 && model.focus.column == 2,
-              action: {
-                if let series = model.libraryPath.first { model.metadata.present(series) }
-              },
-              hover: { model.focus.select(row: 1, column: 2) }
-            ) {
-              Label(L("匹配信息"), systemImage: "wand.and.stars").font(.system(size: 18, weight: .medium))
-                .padding(20)
-            }
+              action: { if let series = model.libraryPath.first { model.metadata.present(series) } },
+              hover: { model.focus.select(row: 1, column: 2) })
           }
           if model.section == .bilibili, model.moduleSupportsLookup {
-            TVButton(selected: model.focus.row == model.moduleToolbarRow && model.focus.column == model.moduleLookupColumn,
-              action: { model.showModuleLookup() }, hover: { model.focus.select(row: model.moduleToolbarRow, column: model.moduleLookupColumn) }) {
-              Label(L("打开视频编号"), systemImage: "link").font(.system(size: 18, weight: .medium)).padding(20)
-            }
+            toolbarChip(L("视频号"), symbol: "link",
+              selected: model.focus.row == model.moduleToolbarRow && model.focus.column == model.moduleLookupColumn,
+              action: { model.showModuleLookup() },
+              hover: { model.focus.select(row: model.moduleToolbarRow, column: model.moduleLookupColumn) })
           }
           if model.section == .library && model.needsSMBReconnect {
-            TVButton(selected: model.focus.row == 1 && model.focus.column == model.smbReconnectColumn,
-              action: { model.reconnectSMB() }, hover: { model.focus.select(row: 1, column: model.smbReconnectColumn) }) {
-              Label(L("连接 NAS"), systemImage: "externaldrive.connected.to.line.below")
-                .font(.system(size: 18, weight: .medium)).padding(20)
-            }
+            toolbarChip(L("连接 NAS"), symbol: "externaldrive.connected.to.line.below",
+              selected: model.focus.row == 1 && model.focus.column == model.smbReconnectColumn,
+              action: { model.reconnectSMB() },
+              hover: { model.focus.select(row: 1, column: model.smbReconnectColumn) })
           }
           if model.section == .library && model.libraryPath.isEmpty {
-            TVButton(selected: model.focus.row == 1 && model.focus.column == model.savedSourcesColumn,
-              action: { model.presentSavedSources() }, hover: { model.focus.select(row: 1, column: model.savedSourcesColumn) }) {
-              Label(L("内容来源"), systemImage: "rectangle.stack").font(.system(size: 18, weight: .medium)).padding(20)
-            }
-            TVButton(selected: model.focus.row == 1 && model.focus.column == model.overviewColumn,
-              action: { model.presentLibraryOverview() }, hover: { model.focus.select(row: 1, column: model.overviewColumn) }) {
-              Label(L("全部资料库"), systemImage: "square.grid.2x2").font(.system(size: 18, weight: .medium)).padding(20)
-            }
-            TVButton(selected: model.focus.row == 1 && model.focus.column == model.libraryBrowseColumn,
-              action: { model.presentLibraryBrowse() }, hover: { model.focus.select(row: 1, column: model.libraryBrowseColumn) }) {
-              Label(L("筛选排序"), systemImage: "line.3.horizontal.decrease").font(.system(size: 18, weight: .medium)).padding(20)
-            }
+            toolbarChip(L("来源"), symbol: "rectangle.stack",
+              selected: model.focus.row == 1 && model.focus.column == model.savedSourcesColumn,
+              action: { model.presentSavedSources() },
+              hover: { model.focus.select(row: 1, column: model.savedSourcesColumn) })
+            toolbarChip(L("总览"), symbol: "square.grid.2x2",
+              selected: model.focus.row == 1 && model.focus.column == model.overviewColumn,
+              action: { model.presentLibraryOverview() },
+              hover: { model.focus.select(row: 1, column: model.overviewColumn) })
+            toolbarChip(model.libraryBrowseOptions.orderSummary, symbol: "arrow.up.arrow.down",
+              selected: model.focus.row == 1 && model.focus.column == model.libraryBrowseColumn,
+              action: { model.presentLibraryBrowse() },
+              hover: { model.focus.select(row: 1, column: model.libraryBrowseColumn) })
           }
         }
-      }
-      if model.section == .bilibili {
-        if !model.modulePath.isEmpty {
-          Text(model.moduleLocationTitle).font(.system(size: 16, weight: .medium)).lineLimit(2)
-        }
-      }
-      if model.section == .library, !model.libraryPath.isEmpty {
-        Text(([L("影片库")] + model.libraryPath.map(\.title)).joined(separator: "  ›  "))
-          .font(.system(size: 16, weight: .medium)).foregroundStyle(.secondary).lineLimit(2)
       }
     }.id(model.section == .settings || model.section == .extensions || model.hasBilibiliTabs ? "heading" : "row-\(model.moduleToolbarRow)")
   }
@@ -566,20 +556,28 @@ struct RootView: View {
       130, (width - 128 - CGFloat(model.gridColumns - 1) * 24) / CGFloat(model.gridColumns))
     let landscape =
       model.section == .bilibili || (model.section == .library && !model.libraryPath.isEmpty)
-    return LazyVStack(alignment: .leading, spacing: 24) {
-      HStack {
-        Text(LT(
-          model.section == .bilibili
-            ? (model.search.isEmpty ? (model.hasBilibiliTabs && model.modulePath.isEmpty ? model.bilibiliChannel.title : "内容") : "搜索结果")
-            : (!model.search.isEmpty
-              ? "搜索结果"
-              : (model.libraryPath.last?.kind == .series
-                ? L("Episodes") : (model.libraryPath.last?.kind == .season ? L("Episodes") : (model.section == .home ? "来自影片库" : (model.libraryBrowseOptions.kind == .all ? "全部影片" : model.libraryBrowseOptions.kind.title)))))
-        ))
-        .font(.system(size: 25, weight: .bold)).tracking(-0.5)
-        Spacer()
-        if model.section == .library && model.libraryPath.isEmpty {
-          Text(L("\(model.filtered.count) 项") + " · " + model.libraryBrowseOptions.kind.title + " · " + model.libraryBrowseOptions.order.title).font(.system(size: 15)).foregroundStyle(.secondary)
+    let showsGridHeader = model.section == .home
+      || !model.search.isEmpty
+      || (model.section == .library && (!model.libraryPath.isEmpty || model.libraryBrowseOptions.kind != .all || !model.filtered.isEmpty))
+    return LazyVStack(alignment: .leading, spacing: 18) {
+      if showsGridHeader {
+        HStack(alignment: .firstTextBaseline) {
+          if model.section == .home {
+            Text(L("影片库")).font(.system(size: 24, weight: .bold)).tracking(-0.5)
+          } else if !model.search.isEmpty {
+            Text(L("搜索结果")).font(.system(size: 22, weight: .bold))
+          } else if model.section == .library && !model.libraryPath.isEmpty {
+            Text(L("剧集")).font(.system(size: 22, weight: .bold))
+          } else if model.section == .library && model.libraryBrowseOptions.kind != .all {
+            Text(model.libraryBrowseOptions.kind.title).font(.system(size: 22, weight: .bold))
+          }
+          Spacer()
+          if model.section == .library && model.libraryPath.isEmpty {
+            let parts = [L("\(model.filtered.count) 项")]
+              + (model.libraryBrowseOptions.kind == .all ? [] : [model.libraryBrowseOptions.kind.title])
+              + [model.libraryBrowseOptions.orderSummary]
+            Text(parts.joined(separator: " · ")).font(.system(size: 15)).foregroundStyle(.secondary)
+          }
         }
       }
       if model.filtered.isEmpty, !model.loading, model.section != .bilibili || model.moduleLoadFailure == nil {
@@ -651,8 +649,10 @@ struct RootView: View {
                     .anchorPreference(key: MediaTitleAnchorKey.self, value: .bounds) { anchor in
                       model.focus.row == row + model.mediaFocusOffset && model.focus.column == col ? [item.id: anchor] : [:]
                     }
-                  Text(item.subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
-                    .lineLimit(1)
+                  if !(item.isFolder && item.subtitle == "文件夹") && !item.subtitle.isEmpty {
+                    Text(item.subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+                      .lineLimit(1)
+                  }
                 }.padding(.horizontal, 3).padding(.top, 13).padding(.bottom, 7)
               }.frame(width: cardWidth)
             }
@@ -769,20 +769,18 @@ struct DetailView: View {
             detailButton(control, index: index)
           }
         }.padding(.vertical, 10)
-        Text(item.overview).font(.system(size: 19)).foregroundStyle(.white.opacity(0.75))
-          .lineSpacing(7).lineLimit(4).frame(maxWidth: 760, alignment: .leading)
+        if !item.overview.isEmpty {
+          Text(item.overview).font(.system(size: 18)).foregroundStyle(.white.opacity(0.76))
+            .lineSpacing(6).lineLimit(3).frame(maxWidth: 740, alignment: .leading)
+        }
         if item.localMetadata?.metadataReadFailed == true {
-          Label(L("部分资料未能读取。修复来源资料后，可在设置中重新识别。"), systemImage: "exclamationmark.circle")
-            .font(.system(size: 16)).foregroundStyle(.orange)
+          Label(L("部分资料待更新"), systemImage: "exclamationmark.circle")
+            .font(.system(size: 15)).foregroundStyle(.orange)
         }
         if let address = item.metadataAttribution, let url = URL(string: address) {
-          Link(L("信息来源：\(url.host?.contains("tvmaze") == true ? "TVmaze" : "TMDB")"), destination: url)
-            .font(.system(size: 14)).foregroundStyle(.secondary)
+          Link(url.host?.contains("tvmaze") == true ? "TVmaze" : "TMDB", destination: url)
+            .font(.system(size: 13)).foregroundStyle(.white.opacity(0.45))
         }
-        Text(
-          L("\(item.source == "local" ? L("本地媒体") : L("应用内容"))   ·   \(model.preferredEngine.title)   ·   菜单键选择引擎")
-        )
-        .font(.system(size: 13)).foregroundStyle(.secondary)
       }.padding(.horizontal, 70).padding(.bottom, 65)
     }
   }
@@ -795,7 +793,7 @@ struct DetailView: View {
   @ViewBuilder func detailButton(_ control: AppModel.DetailControl, index: Int) -> some View {
     if control == .play {
       Button { model.performDetailControl(control, item: item) } label: {
-            Label(model.loading ? L("正在解析…") : ((model.resumeRecord(for: item)?.resumablePosition ?? 0) > 0 ? L("继续播放") : L("播放影片")), systemImage: "play.fill")
+            Label(model.loading ? L("加载中…") : ((model.resumeRecord(for: item)?.resumablePosition ?? 0) > 0 ? L("继续播放") : L("播放")), systemImage: "play.fill")
               .font(.system(size: 19, weight: .semibold)).foregroundStyle(.black)
               .padding(.horizontal, 45).padding(.vertical, 20).background(.white, in: Capsule())
           }.buttonStyle(.plain).focusable(false).shadow(
@@ -818,10 +816,10 @@ struct DetailView: View {
       TVButton(selected: model.detailAction == index, action: { model.performDetailControl(control, item: item) },
         hover: { model.detailAction = index }) {
         switch control {
-        case .restart: Label(L("从头播放"), systemImage: "arrow.counterclockwise").font(.system(size: 19)).padding(20)
-        case .metadata: Label(item.localMetadata?.episode == nil ? L("匹配信息") : L("匹配系列信息"), systemImage: "wand.and.stars").font(.system(size: 19)).padding(20)
-        case .collection: Label(L("选集"), systemImage: "list.bullet.rectangle").font(.system(size: 19)).padding(20)
-        case .watchlist: Label(model.watchlist.contains(item) ? L("已加入待看") : L("加入待看"), systemImage: model.watchlist.contains(item) ? "checkmark" : "plus").font(.system(size: 19)).padding(20)
+        case .restart: Label(L("从头播放"), systemImage: "arrow.counterclockwise").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
+        case .metadata: Label(L("匹配信息"), systemImage: "wand.and.stars").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
+        case .collection: Label(L("选集"), systemImage: "list.bullet.rectangle").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
+        case .watchlist: Label(model.watchlist.contains(item) ? L("已想看") : L("想看"), systemImage: model.watchlist.contains(item) ? "checkmark" : "plus").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
         default: EmptyView()
         }
       }
@@ -902,10 +900,10 @@ struct KeyboardScreen: View {
               if model.candidates.isEmpty {
                 Text(LT(
                   !model.chinese || model.keyboardSymbols
-                    ? "直接输入后，选择“完成”提交"
+                    ? "输入后点“完成”"
                     : (!model.pinyin.ready && model.chinese
-                      ? (model.pinyin.failure == nil ? "正在准备中文词库…" : "中文暂不可用，请切换英文")
-                      : (model.composing.isEmpty ? "输入拼音后，按 ↑ 选择候选词" : "暂无候选，可继续输入或切换英文"))
+                      ? (model.pinyin.failure == nil ? "准备词库…" : "中文不可用，请切英文")
+                      : (model.composing.isEmpty ? "输入拼音，按 ↑ 选词" : "暂无候选"))
                 )).foregroundStyle(
                   .secondary)
               }

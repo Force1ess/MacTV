@@ -225,7 +225,7 @@ private actor VLCWorker {
     }
   }
   func setVolume(_ volume: Float) throws {
-    guard volume.isFinite, (0...1).contains(volume), !closed, let handle,
+    guard volume.isFinite, (0...PlaybackVolumeControl.maxVolume).contains(volume), !closed, let handle,
       mtv_vlc_set_volume(handle, Int32((volume * 100).rounded())) == 0 else { throw MTVError.message("播放器未能调整音量，请稍后重试") }
   }
   func outputStatus() -> [String: String] {
