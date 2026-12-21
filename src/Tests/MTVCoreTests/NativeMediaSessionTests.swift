@@ -12,7 +12,14 @@ struct NativeMediaSessionTests {
     let service = try base.authorizingMediaSession(session, approvedHost: first.host!, quarkPlaybackService: true)
     #expect(!exact.permits(second))
     #expect(try service.nativeRequest(for: second).value(forHTTPHeaderField: "Cookie") == session.cookie)
-    for address in ["https://drive.quark.cn/account", "https://other.drive.quark.cn/movie", "https://video-play-c-zb.drive.quark.cn.attacker.invalid/movie", "http://video-play-c-zb.drive.quark.cn/movie"] {
+    let pdsDownload = URL(string: "https://dl-pc-zb.pds.quark.cn/movie.mkv")!
+    let hlsStream = URL(string: "https://video-h-fkad-zb.drive.quark.cn/media.m3u8")!
+    #expect(try service.nativeRequest(for: pdsDownload).value(forHTTPHeaderField: "Cookie") == session.cookie)
+    #expect(try service.nativeRequest(for: hlsStream).value(forHTTPHeaderField: "Cookie") == session.cookie)
+    let pdsBase = try RemotePlaybackRequest(url: pdsDownload, domains: ["quark.cn"], headers: [:], referer: nil)
+    let pdsService = try pdsBase.authorizingMediaSession(session, approvedHost: pdsDownload.host!, quarkPlaybackService: true)
+    #expect(try pdsService.nativeRequest(for: pdsDownload).value(forHTTPHeaderField: "Cookie") == session.cookie)
+    for address in ["https://drive.quark.cn/account", "https://pds.quark.cn/account", "https://other.drive.quark.cn/movie", "https://other.pds.quark.cn/movie", "https://video-play-c-zb.drive.quark.cn.attacker.invalid/movie", "http://video-play-c-zb.drive.quark.cn/movie"] {
       #expect(!service.permits(URL(string: address)!))
     }
   }

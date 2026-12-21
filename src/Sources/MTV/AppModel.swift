@@ -568,7 +568,17 @@ struct LibraryScanObservation: Codable {
     if section == .library && libraryPath.isEmpty {
       if let cached = rootBrowseCache, cached.options == libraryBrowseOptions, cached.query == search { return cached.items }
       let candidates = libraryCatalog.root + (search.isEmpty ? [] : library.filter { $0.localMetadata?.episode != nil })
-      let values = libraryBrowseOptions.apply(candidates, query: search)
+      let watchedDates: [String: Date]
+      if libraryBrowseOptions.order == .lastWatched {
+        var dates: [String: Date] = [:]
+        for item in candidates {
+          if let date = lastWatchedAt(for: item) { dates[item.id] = date }
+        }
+        watchedDates = dates
+      } else {
+        watchedDates = [:]
+      }
+      let values = libraryBrowseOptions.apply(candidates, query: search, lastWatched: { watchedDates[$0.id] })
       rootBrowseCache = (libraryBrowseOptions, search, values)
       return values
     }
@@ -3430,12 +3440,33 @@ struct LibraryScanObservation: Codable {
       play(item, fromBeginning: fromBeginning)
     } else { stopPlayback() }
   }
+  private func lastWatchedAt(for item: MediaItem) -> Date? {
+    var latest = resumeStore.record(for: item.id, source: item.source)?.updatedAt
+    guard item.isLibraryCollection else { return latest }
+    var visited = Set<String>([item.id])
+    var stack = libraryCatalog.children[item.id] ?? []
+    while let current = stack.popLast() {
+      guard visited.insert(current.id).inserted else { continue }
+      if let date = resumeStore.record(for: current.id, source: current.source)?.updatedAt {
+        if let existing = latest {
+          if date > existing { latest = date }
+        } else {
+          latest = date
+        }
+      }
+      if current.isLibraryCollection, let nested = libraryCatalog.children[current.id] {
+        stack.append(contentsOf: nested)
+      }
+    }
+    return latest
+  }
   func saveProgress() {
     guard !protectsUnverifiedResume else { return }
     if let id = currentMediaID, let source = playbackSourceID {
       let position = playbackCompleted && duration > 0 ? duration : (player?.currentTime().seconds ?? vlcEngine?.latest?.elapsed ?? elapsed)
       let length = playbackCompleted && duration > 0 ? duration : (player?.currentItem?.duration.seconds ?? duration)
       resumeStore.save(position, for: id, source: source, duration: length)
+      if source == "local" { rootBrowseCache = nil }
       continueWatching.saved()
     }
   }

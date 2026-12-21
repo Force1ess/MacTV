@@ -10,10 +10,15 @@ struct MediaSessionApprovalStoreTests {
     let store = MediaSessionApprovalStore(defaults: defaults)
     store.approveQuarkPlaybackService()
     #expect(store.permits(pluginID: "mtv.quark", host: "video-play-c-newregion.drive.quark.cn"))
+    #expect(store.permits(pluginID: "mtv.quark", host: "video-h-fkad-zb.drive.quark.cn"))
+    #expect(store.permits(pluginID: "mtv.quark", host: "dl-pc-zb.pds.quark.cn"))
     #expect(!store.permits(pluginID: "mtv.bilibili", host: FirstPartyMediaScope.quarkHost))
     #expect(!store.permits(pluginID: "mtv.quark", host: "drive.quark.cn"))
+    #expect(!store.permits(pluginID: "mtv.quark", host: "pds.quark.cn"))
+    #expect(!store.permits(pluginID: "mtv.quark", host: "other.pds.quark.cn"))
     store.revokeAll(pluginID: "mtv.quark")
     #expect(!store.permits(pluginID: "mtv.quark", host: "video-play-c-newregion.drive.quark.cn"))
+    #expect(!store.permits(pluginID: "mtv.quark", host: "dl-pc-zb.pds.quark.cn"))
   }
   @Test func regionalHostsRequireSeparateApprovalsAndSignoutRevokesEveryRegion() throws {
     let name = "test.media.regions." + UUID().uuidString

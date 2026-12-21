@@ -39,19 +39,26 @@ const plugin = {
     if (action === 'resolve') {
       if (!host.sessionAvailable) throw Error('请先扫码登录夸克网盘');
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.reference || '')) throw Error('无效的夸克文件编号');
-      if (input.original === 'true') {
+      const downloadHostPattern = /^https:\/\/dl-pc(?:-[a-z0-9]+)+\.(?:drive|pds)\.quark\.cn(?::443)?\//;
+      const desktopHeaders = {'Referer': 'https://pan.quark.cn/',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch'};
+      const fetchDownloadURL = () => {
         const response = /** @type {{code: number,status: number,data?: {fid?: string,download_url?: string}[]}} */
           (host.fetchJSON('https://drive.quark.cn/1/clouddrive/file/download?pr=ucpro&fr=pc',
             {authenticated: true, method: 'POST', body: {fids: [input.reference]}}));
         const file = response.data?.[0];
         if (response.code !== 0 || response.status !== 200 || !file?.download_url ||
           (file.fid && file.fid !== input.reference) || response.data?.length !== 1 ||
-          !/^https:\/\/dl-pc(?:-[a-z0-9]+)+\.drive\.quark\.cn(?::443)?\//.test(file.download_url)) {
-          throw Error('Quark did not authorize an original-file stream.');
+          !downloadHostPattern.test(file.download_url)) {
+          return null;
         }
-        return {url: file.download_url, transport: input.media === 'photos' ? 'original-file' : 'original-matroska',
-          headers: {'Referer': 'https://pan.quark.cn/',
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch'},
+        return file.download_url;
+      };
+      if (input.original === 'true') {
+        const downloadURL = fetchDownloadURL();
+        if (!downloadURL) throw Error('Quark did not authorize an original-file stream.');
+        return {url: downloadURL, transport: input.media === 'photos' ? 'original-file' : 'original-matroska',
+          headers: desktopHeaders,
           note: 'Original · embedded audio and subtitles'};
       }
       const response = /** @type {{code: number, status: number, data?: {video_list?: {resolution: string, accessable?: boolean, video_info?: {url?: string, height?: number, width?: number, success?: boolean}}[]}}} */
@@ -68,6 +75,17 @@ const plugin = {
         .filter(stream => stream.quality > 0 && stream.quality <= 1080 &&
           /^https:\/\/(?:[a-zA-Z0-9-]+\.)*(?:quark\.cn|quark\.com\.cn|uc\.cn)(?::443)?\//.test(stream.url))
         .sort((a, b) => b.quality - a.quality);
+      const progressive = candidates.filter(stream => !/\.m3u8(?:$|\?)/i.test(stream.url));
+      if (progressive.length) {
+        return {url: progressive[0].url, quality: progressive[0].quality,
+          headers: {'Referer': 'https://pan.quark.cn/',
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15'},
+          note: '夸克网盘 · ' + progressive[0].quality + 'p'};
+      }
+      const fallbackDownloadURL = fetchDownloadURL();
+      if (fallbackDownloadURL) {
+        return {url: fallbackDownloadURL, headers: desktopHeaders, note: '夸克网盘 · 原画'};
+      }
       if (!candidates.length) throw Error('当前账号没有可用的 1080p 或较低清晰度流；未转发账号 Cookie 到媒体地址');
       return {url: candidates[0].url, quality: candidates[0].quality,
         headers: {'Referer': 'https://pan.quark.cn/',

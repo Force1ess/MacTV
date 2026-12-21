@@ -4,7 +4,7 @@ public enum FirstPartyMediaScope {
   public static let quarkHost = "video-play-c-sz.drive.quark.cn"
   public static let quarkHosts: Set<String> = [quarkHost, "video-play-c-zb.drive.quark.cn"]
   public static func isQuarkPlaybackHost(_ host: String) -> Bool {
-    host.range(of: #"^(?:video-play|dl-pc)(?:-[a-z0-9]+)+\.drive\.quark\.cn$"#, options: .regularExpression) != nil
+    host.range(of: #"^(?:video|dl-pc)(?:-[a-z0-9]+)+\.(?:drive|pds)\.quark\.cn$"#, options: .regularExpression) != nil
   }
 }
 

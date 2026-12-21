@@ -45,4 +45,18 @@ struct LibraryBrowseTests {
     #expect(LibraryBrowseOptions(kind: .series).apply([movie, episode], query: "远行 s02e03").map(\.id) == [episode.id])
     #expect(LibraryBrowseOptions(kind: .movies).apply([movie, episode], query: "s02e03").isEmpty)
   }
+  @Test func lastWatchedSortPlacesRecentItemsFirstAndUnwatchedLast() {
+    let older = MediaItem(id: "older", title: "Alpha")
+    let newer = MediaItem(id: "newer", title: "Zulu")
+    let unwatchedA = MediaItem(id: "unwatched-a", title: "Bravo")
+    let unwatchedB = MediaItem(id: "unwatched-b", title: "Charlie")
+    let dates: [String: Date] = [
+      older.id: Date(timeIntervalSince1970: 1_700_000_000),
+      newer.id: Date(timeIntervalSince1970: 1_700_005_000),
+    ]
+    let sorted = LibraryBrowseOptions(order: .lastWatched).apply(
+      [unwatchedB, older, unwatchedA, newer],
+      lastWatched: { dates[$0.id] })
+    #expect(sorted.map(\.id) == [newer.id, older.id, unwatchedA.id, unwatchedB.id])
+  }
 }

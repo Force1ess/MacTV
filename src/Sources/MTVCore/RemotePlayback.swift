@@ -16,8 +16,11 @@ public struct RemotePlaybackRequest: Sendable, CustomStringConvertible, CustomDe
   /// Native-only authorization. The operator must have approved this exact
   /// first-party subdomain; script-provided headers remain credential-free.
   public func authorizingMediaSession(_ session: PluginSession, approvedHost: String, quarkPlaybackService: Bool = false) throws -> Self {
+    let hostAllowedBySession =
+      session.domains.contains(where: { approvedHost == $0 || approvedHost.hasSuffix("." + $0) })
+      || (session.pluginID == "mtv.quark" && FirstPartyMediaScope.isQuarkPlaybackHost(approvedHost))
     guard fixtureOrigin == nil, approvedHost == approvedHost.lowercased(), approvedHost == url.host?.lowercased(),
-      session.domains.contains(where: { approvedHost == $0 || approvedHost.hasSuffix("." + $0) }),
+      hostAllowedBySession,
       !session.cookie.isEmpty, session.cookie.utf8.count <= 16000,
       session.cookie.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value < 127 }),
       session.expiresAt.map({ $0.isFinite && $0 > Date().timeIntervalSince1970 }) ?? true,

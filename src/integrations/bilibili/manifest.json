@@ -6,7 +6,8 @@
   "entry": "plugin.js",
   "domains": [
     "api.bilibili.com",
-    "passport.bilibili.com"
+    "passport.bilibili.com",
+    "www.bilibili.com"
   ],
   "capabilities": [
     "browse",

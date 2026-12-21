@@ -168,4 +168,16 @@ struct PluginTests {
       try PluginContentValidator.normalize([artwork], manifest: manifest)
     }
   }
+  @Test func bundledPluginManifestsLoadAndValidate() throws {
+    let integrations = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("integrations")
+    let catalog = try PluginCatalog.load(root: integrations)
+    #expect(catalog.issues.isEmpty)
+    let ids = Set(catalog.plugins.map(\.id))
+    #expect(ids.contains("mtv.bilibili"))
+    #expect(ids.contains("mtv.quark"))
+  }
 }

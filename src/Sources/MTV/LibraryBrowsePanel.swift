@@ -21,18 +21,18 @@ struct LibraryBrowsePanel: View {
           }
         }
         Text(L("顺序")).font(.system(size: 20, weight: .semibold))
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
           ForEach(Array(LibraryBrowseOrder.allCases.enumerated()), id: \.element) { column, order in
             TVButton(selected: controller.row == 1 && controller.column == column,
               action: { controller.row = 1; controller.column = column; controller.activate() }, hover: { controller.row = 1; controller.column = column }) {
-              HStack(spacing: 12) {
-                Text(order.title)
+              HStack(spacing: 8) {
+                Text(order.title).lineLimit(1).minimumScaleFactor(0.85)
                 if controller.draft.order == order { Image(systemName: "checkmark") }
-              }.font(.system(size: 18, weight: .medium)).frame(maxWidth: .infinity, minHeight: 56)
+              }.font(.system(size: 17, weight: .medium)).frame(maxWidth: .infinity, minHeight: 56)
             }
           }
         }
-      }.padding(30).frame(width: 850)
+      }.padding(30).frame(width: 1020)
         .tvPopupSurface(radius: 30)
     }
   }
