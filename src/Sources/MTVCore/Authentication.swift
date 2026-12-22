@@ -100,6 +100,8 @@ public struct PluginSession: Codable, Sendable {
   public let cookie: String
   public let expiresAt: Double?
   public let savedAt: Double
+  public internal(set) var refreshToken: String? = nil
+  var pendingConfirmation: String? = nil
   public let cookieExpiries: [String: Double]?
   public private(set) var authIdentity: UUID?
   func withAuthIdentity() -> Self { var value = self; value.authIdentity = UUID(); return value }

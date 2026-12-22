@@ -71,7 +71,7 @@ enum PlaybackPreflight {
         if ContainerInspection.dolbyVisionProfile(header) == 5, MPVPlaybackEngine.isAvailable {
           return PlaybackSelection(engine:.mpv,asset:nil,reason:"杜比视界Profile 5 · MPV GPU色彩转换")
         }
-        guard MPVPlaybackEngine.isAvailable else { throw MTVError.message("本地播放器组件缺失，请重新安装MTV。") }
+        guard MPVPlaybackEngine.isAvailable else { throw MTVError.message("本地播放器组件缺失，请重新安装 MacTV。") }
         return PlaybackSelection(engine: .mpv, asset: nil, reason: "Matroska 容器 · MPV")
       }
     }

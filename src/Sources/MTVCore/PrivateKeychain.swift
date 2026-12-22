@@ -27,7 +27,7 @@ public struct PrivateKeychain {
     return data
   }
   public func save(_ data: Data, account: String) throws {
-    throw MTVError.message("MTV已停用钥匙串保存，请使用本地账号存储")
+    throw MTVError.message("MacTV已停用钥匙串保存，请使用本地账号存储")
   }
   public func remove(account: String) throws {
     let status = try LegacyKeychainInteraction.perform(allowInteraction: false) {

@@ -26,7 +26,7 @@ import MTVCore
   static func run() async throws -> Int32 {
     let args = Array(CommandLine.arguments.dropFirst())
     if args == ["--configure-tmdb-from-stdin"] {
-      guard !appRunning() else { throw MTVError.message("请先退出MTV再配置，完成后重新打开。") }
+      guard !appRunning() else { throw MTVError.message("请先退出 MacTV再配置，完成后重新打开。") }
       guard isatty(STDIN_FILENO) == 0 else { throw MTVError.message("令牌只能通过标准输入传入，不能作为命令参数。") }
       var data = Data()
       while data.count <= 4096 {
@@ -39,8 +39,8 @@ import MTVCore
       // Validate against TMDB before persisting. The token is an HTTP header,
       // never part of a URL, output, or command argument.
       _ = try await MetadataClient().search(query: "Interstellar", kind: .movie, provider: .tmdb, token: token)
-      guard !appRunning() else { throw MTVError.message("MTV已重新启动，取消配置，请退出后重试。") }
-      guard let defaults = UserDefaults(suiteName: "local.mtv.preview") else { throw MTVError.message("无法打开MTV偏好设置") }
+      guard !appRunning() else { throw MTVError.message("MacTV 已重新启动，取消配置，请退出后重试。") }
+      guard let defaults = UserDefaults(suiteName: "local.mtv.preview") else { throw MTVError.message("无法打开MacTV 偏好设置") }
       let store = MetadataTokenStore(defaults: defaults)
       try store.save(token)
       guard defaults.synchronize(), try store.load() == token else { throw MTVError.message("令牌保存验证失败") }
@@ -75,7 +75,7 @@ import MTVCore
       throw MTVError.message("识别审计参数无效")
     }
     let apply = args.contains("--apply-automatic")
-    if apply && appRunning() { throw MTVError.message("请先退出MTV再应用自动匹配，避免覆盖应用正在保存的资料。只读审计不需要退出。") }
+    if apply && appRunning() { throw MTVError.message("请先退出 MacTV再应用自动匹配，避免覆盖应用正在保存的资料。只读审计不需要退出。") }
     guard let source = try await LibrarySourceStore().load(), let path = source.path else { throw MTVError.message("当前没有本地来源；此工具不会自动连接NAS。") }
     let root = URL(fileURLWithPath: path)
     let rescan = args.contains("--rescan")
@@ -117,7 +117,7 @@ import MTVCore
     var added = 0
     var backup: URL?
     if apply && !ready.isEmpty {
-      guard !appRunning() else { throw MTVError.message("MTV已重新启动，取消写入；请退出后重试。") }
+      guard !appRunning() else { throw MTVError.message("MacTV 已重新启动，取消写入；请退出后重试。") }
       backup = try store.backupForMaintenance()
       for (target, selected) in ready {
         guard !appRunning() else { throw MTVError.message("MTV已启动，停止继续写入；已完成的匹配保留。") }

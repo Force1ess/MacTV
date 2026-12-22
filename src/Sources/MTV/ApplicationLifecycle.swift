@@ -10,6 +10,7 @@ let launchLog = Logger(subsystem: "local.mtv.preview", category: "launch")
 @MainActor final class ApplicationLifecycle: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let model = AppModel()
   private var mainWindow: NSWindow?
+  private var renewalTask: Task<Void, Never>?
   private var startupFullScreenPending = false
   private var control: AppControl?
   private var windowFocusObservers: [NSObjectProtocol] = []
@@ -41,6 +42,22 @@ let launchLog = Logger(subsystem: "local.mtv.preview", category: "launch")
     do { try RuntimeTestGuard.startGuardian() }
     catch { launchLog.error("Interactive test guardian could not start"); NSApp.terminate(nil); return }
     model.start()
+    if !CommandLine.arguments.contains("--ui-smoke") {
+      renewalTask = Task.detached(priority: .utility) {
+        let store = PluginSessionStore()
+        while !Task.isCancelled {
+          if let bili = try? store.load(pluginID: "mtv.bilibili") {
+            await BilibiliSessionRenewal.shared.check(bili)
+          }
+          if let quark = try? store.load(pluginID: "mtv.quark"),
+            let verified = try? await QuarkImportedSessionValidator.verify(quark),
+            verified.cookie != quark.cookie || verified.cookieExpiries != quark.cookieExpiries {
+            _ = try? store.replace(quark, with: verified)
+          }
+          do { try await Task.sleep(for: .seconds(6 * 3600)) } catch { return }
+        }
+      }
+    }
     if CommandLine.arguments.contains("--enable-control") {
       let endpoint = AppControl(model: model, allowAccountImport: CommandLine.arguments.contains("--allow-account-import"))
       do { try endpoint.start(); control = endpoint }
@@ -135,6 +152,7 @@ let launchLog = Logger(subsystem: "local.mtv.preview", category: "launch")
   private func beginTermination() {
     guard !isTerminating else { return }
     isTerminating = true
+    renewalTask?.cancel()
     for observer in windowFocusObservers { NotificationCenter.default.removeObserver(observer) }
     windowFocusObservers.removeAll()
     TVPointerFocus.setPlaybackCursorHidden(false)

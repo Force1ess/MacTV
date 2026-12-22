@@ -99,7 +99,20 @@ def probe_bilibili
     'Referer' => manifest['requestReferer'],
     'Accept' => 'application/json'
   }
-  auth_headers = cookie ? headers.merge('Cookie' => cookie) : headers
+  # Fetch public Bilibili device identifiers (buvid3/buvid4) just like MacTV runtime does
+  spi_res, = http_request('https://api.bilibili.com/x/frontend/finger/spi', headers: headers)
+  spi = JSON.parse(spi_res.body) rescue {}
+  b3 = spi.dig('data', 'b_3')
+  b4 = spi.dig('data', 'b_4')
+  effective_cookie = cookie.to_s
+  if b3 && !b3.empty? && !effective_cookie.include?('buvid3=')
+    parts = []
+    parts << effective_cookie unless effective_cookie.empty?
+    parts << "buvid3=#{b3}"
+    parts << "buvid4=#{b4}" if b4 && !b4.empty?
+    effective_cookie = parts.join('; ')
+  end
+  auth_headers = effective_cookie.empty? ? headers : headers.merge('Cookie' => effective_cookie)
   result = {
     hasSession: !cookie.nil?,
     expiresInHours: session && session['expiresAt'] ? ((session['expiresAt'].to_f - Time.now.to_f) / 3600.0).round(1) : nil,

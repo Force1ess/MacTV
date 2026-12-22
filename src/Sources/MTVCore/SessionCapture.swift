@@ -37,10 +37,13 @@ public final class SessionCapture: @unchecked Sendable {
     }
     let header = cookies.sorted { $0.name < $1.name }.map { "\($0.name)=\($0.value)" }.joined(
       separator: "; ")
+    let expiries = cookies.reduce(into: [String: Double]()) { result, cookie in
+      if let expiration = cookie.expiresDate { result[cookie.name] = expiration.timeIntervalSince1970 }
+    }
     let session = PluginSession(
       pluginID: manifest.id, domains: authentication.sessionDomains,
       cookie: header,
-      expiresAt: cookies.compactMap(\.expiresDate).map(\.timeIntervalSince1970).min())
+      expiresAt: expiries.values.min(), cookieExpiries: expiries)
     guard (try? session.validate(for: manifest)) != nil else { return }
     lock.lock()
     candidate = session
@@ -80,6 +83,11 @@ public final class SessionCapture: @unchecked Sendable {
       number.doubleValue == Double(authentication.successCode)
     else { return }
     lock.lock()
+    if manifest.id == "mtv.bilibili", let object = root as? [String: Any],
+      object["code"] as? Int == 0, let data = object["data"] as? [String: Any],
+      let token = data["refresh_token"] as? String, !token.isEmpty, token.utf8.count <= 4096 {
+      candidate?.refreshToken = token
+    }
     confirmed = candidate != nil
     lock.unlock()
   }

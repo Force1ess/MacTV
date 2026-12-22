@@ -113,9 +113,13 @@ enum PluginClient {
       nativeRequest["scriptBase64"] = script.base64EncodedString()
       let credential: PluginSession?
       if sessionAccess == .stored, plugin.manifest.authentication != nil && action != "login" {
-        credential = try PluginSessionStore().load(pluginID: plugin.id)
+        let store = PluginSessionStore()
+        if plugin.id == "mtv.bilibili", let saved = try store.load(pluginID: plugin.id) {
+          await BilibiliSessionRenewal.shared.check(saved)
+        }
+        credential = try store.load(pluginID: plugin.id)
       } else { credential = nil }
-      let broker = try PluginNetworkBroker(manifest: approved.manifest, action: action, credential: credential)
+      let broker = try PluginNetworkBroker(manifest: approved.manifest, action: action, credential: credential, sessionStore: PluginSessionStore())
       let nativeCancellation = NativeLibraryCancellation()
       processBox.onCancel { broker.cancel(); nativeCancellation.cancel() }
       nativeRequest["sessionAvailable"] = broker.sessionAvailable
@@ -201,9 +205,6 @@ enum PluginClient {
         throw MTVError.message("插件超时或异常退出")
       }
       let capturedSession = broker.capturedSession(result: result)
-      if let original = credential, let refreshed = broker.refreshedSession {
-        _ = try PluginSessionStore().replace(original, with: refreshed)
-      }
       return Execution(
         data: try JSONSerialization.data(withJSONObject: result), session: capturedSession)
     }

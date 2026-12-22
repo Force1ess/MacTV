@@ -126,12 +126,16 @@ private final class BrokerFetcher: NSObject, URLSessionDataDelegate, @unchecked 
     if let requestReferer { request.setValue(requestReferer, forHTTPHeaderField: "Referer") }
     request.setValue(requestUserAgent ?? "Mozilla/5.0 MTVPrototype/0.1", forHTTPHeaderField: "User-Agent")
     request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+    var cookieHeader: String? = nil
     if authenticated {
       guard let cookie = sessionCredential?.cookieHeader(for: url) else {
         return Self.json(["error": "此域名没有已授权的模块会话，请先登录"])
       }
       authenticatedHost = url.host?.lowercased()
-      request.setValue(cookie, forHTTPHeaderField: "Cookie")
+      cookieHeader = cookie
+    }
+    if let augmented = BilibiliDeviceIdentity.shared.augmentedCookie(cookieHeader, for: url) {
+      request.setValue(augmented, forHTTPHeaderField: "Cookie")
     }
     let task = session.dataTask(with: request)
     let signal = finished
@@ -213,11 +217,13 @@ public final class PluginNetworkBroker: @unchecked Sendable {
   private let manifest: PluginManifest
   private let credential: PluginSession?
   private let credentialLock = NSLock()
+  private let sessionStore: PluginSessionStore?
   private var currentCredential: PluginSession?
   private let action: String
   private let sessionCapture: SessionCapture
   private let cancellation = PluginNetworkCancellation()
-  public init(manifest: PluginManifest, action: String, credential: PluginSession?) throws {
+  public init(manifest: PluginManifest, action: String, credential: PluginSession?, sessionStore: PluginSessionStore? = nil) throws {
+    self.sessionStore = sessionStore
     try manifest.validate()
     guard manifest.capabilities.contains(action) else { throw MTVError.message("插件未声明此操作能力") }
     if let credential { try credential.validate(for: manifest) }
@@ -234,7 +240,8 @@ public final class PluginNetworkBroker: @unchecked Sendable {
   private func refresh(_ response: HTTPURLResponse, expected: PluginSession?) {
     guard let expected, let updated = expected.refreshingQuarkCookies(from: response) else { return }
     credentialLock.lock(); defer { credentialLock.unlock() }
-    guard currentCredential?.cookie == expected.cookie else { return }
+    guard currentCredential?.savedAt == expected.savedAt else { return }
+    if let sessionStore, (try? sessionStore.replace(expected, with: updated)) != true { return }
     currentCredential = updated
   }
   public var sessionAvailable: Bool { credential != nil }
