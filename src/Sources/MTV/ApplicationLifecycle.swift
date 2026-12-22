@@ -72,7 +72,15 @@ let launchLog = Logger(subsystem: "local.mtv.preview", category: "launch")
               ? NSSize(width: 1280, height: 720) : NSSize(width: 1600, height: 1000))
           window.center()
           if CommandLine.arguments.contains("--documentation-preview") {
-            do { try DocumentationPreview.prepare(model) }
+            do {
+              try DocumentationPreview.prepare(model)
+              if let index = CommandLine.arguments.firstIndex(of: "--capture-readme-screenshots"),
+                index + 1 < CommandLine.arguments.count {
+                let targetDir = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+                await DocumentationPreview.captureReadmeScreenshots(model: model, window: window, outputDirectory: targetDir)
+                beginTermination()
+              }
+            }
             catch { launchLog.error("Documentation preview artwork could not be generated") }
           } else {
             await UISmoke.run(model: model, window: window)

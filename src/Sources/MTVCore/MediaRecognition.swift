@@ -16,6 +16,20 @@ public struct LocalMediaMetadata: Codable, Hashable, Sendable {
   public var movieTMDBID: Int? = nil
   public var isExtra: Bool? = nil
   public var canonicalSeriesKey: String? = nil
+
+  public init(
+    year: Int? = nil, seriesTitle: String? = nil, seriesRoot: String? = nil,
+    season: Int? = nil, episode: Int? = nil, episodeEnd: Int? = nil,
+    seriesOverview: String? = nil, seriesPoster: String? = nil, seriesIdentity: String? = nil,
+    hasSidecar: Bool? = nil, sourceReachable: Bool? = nil, metadataReadFailed: Bool? = nil,
+    movieTMDBID: Int? = nil, isExtra: Bool? = nil, canonicalSeriesKey: String? = nil
+  ) {
+    self.year = year; self.seriesTitle = seriesTitle; self.seriesRoot = seriesRoot
+    self.season = season; self.episode = episode; self.episodeEnd = episodeEnd
+    self.seriesOverview = seriesOverview; self.seriesPoster = seriesPoster; self.seriesIdentity = seriesIdentity
+    self.hasSidecar = hasSidecar; self.sourceReachable = sourceReachable; self.metadataReadFailed = metadataReadFailed
+    self.movieTMDBID = movieTMDBID; self.isExtra = isExtra; self.canonicalSeriesKey = canonicalSeriesKey
+  }
 }
 
 public struct RecognizedFilename {

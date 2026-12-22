@@ -149,6 +149,7 @@ struct RootView: View {
                 if model.section == .home || model.section == .library || model.section == .bilibili
                 {
                   mediaGrid(width: canvas.width)
+                    .id("\(model.section.rawValue)-\(model.activePlugin?.id ?? "")")
                 } else if model.section == .extensions {
                   extensions
                 } else {
@@ -1001,6 +1002,9 @@ struct PlayerScreen: View {
           .id(ObjectIdentifier(player)).ignoresSafeArea()
       }
       if let engine = model.vlcEngine { VLCVideoSurface(engine: engine).ignoresSafeArea() }
+      if let backdrop = model.documentationPlayerBackdrop {
+        Artwork(address: backdrop).ignoresSafeArea()
+      }
       VStack(alignment: .leading, spacing: 8) {
         Text(model.playbackTitle).font(.system(size: 22, weight: .semibold)).lineLimit(1)
         if let item = model.playingItem {

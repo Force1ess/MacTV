@@ -384,7 +384,20 @@ struct LibraryScanObservation: Codable {
   @Published var playbackInterruptionButton = 0
   private var playbackInterruptionIsFailure = false
   var playbackInterruptionTitle: String { playbackInterruptionIsFailure ? "暂时无法播放" : "正在等待媒体" }
-  private var playbackRetryItem: MediaItem?
+  var playbackRetryItem: MediaItem?
+  @Published var documentationPlayerBackdrop: String? = nil
+  func presentDocumentationModule(_ plugin: PluginRecord, items: [MediaItem], channel: BilibiliChannel = .home, navColumn: Int) {
+    section = .bilibili
+    activePlugin = plugin
+    bilibiliChannel = channel
+    modulePath = []
+    search = ""
+    moduleLoadFailure = nil
+    moduleNeedsLogin = false
+    online = items
+    rebuildFocus()
+    focus.select(row: 0, column: navColumn)
+  }
   private var playbackRetryFromBeginning = false
   private var protectsUnverifiedResume = false
   private var systemResumeAttempted = false
@@ -536,7 +549,7 @@ struct LibraryScanObservation: Codable {
   private var retiringVLC: [VLCPlaybackEngine] = []
   private var retiringMPV: [MPVPlaybackEngine] = []
   private var resumeModuleOnLoginDismiss = false
-  var playbackPresented: Bool { player != nil || vlcEngine != nil || mpvEngine != nil }
+  var playbackPresented: Bool { player != nil || vlcEngine != nil || mpvEngine != nil || documentationPlayerBackdrop != nil }
   var candidates: [String] { pinyin.state.candidates }
   var candidateActions: [String] {
     guard !candidates.isEmpty else { return [] }
@@ -3628,6 +3641,7 @@ struct LibraryScanObservation: Codable {
     mediaSessionConsent = nil
     cancelPlayerScrub()
     automaticSubtitleTask?.cancel(); automaticSubtitleTask = nil
+    documentationPlayerBackdrop = nil
     playbackVolumeVisible = false
     playbackSpeedVisible = false
     playerVolumeHUDVisible = false; playerVolumeHUDTask?.cancel(); playerVolumeHUDTask = nil
