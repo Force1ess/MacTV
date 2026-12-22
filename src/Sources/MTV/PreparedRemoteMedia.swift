@@ -14,13 +14,14 @@ final class PreparedRemoteMedia: @unchecked Sendable {
   let resources: [RemoteHeaderStream]
   let primaryURL: URL
   let indexedHLS: IndexedHLSMedia?
+  let remoteHLS: RemoteHLSStream?
   let playablePreparation: String
-  private init(asset: AVAsset, resources: [RemoteHeaderStream], indexedHLS: IndexedHLSMedia? = nil, playablePreparation: String = "eager") {
-    self.asset = asset; self.resources = resources; self.indexedHLS = indexedHLS
+  private init(asset: AVAsset, resources: [RemoteHeaderStream], indexedHLS: IndexedHLSMedia? = nil, remoteHLS: RemoteHLSStream? = nil, playablePreparation: String = "eager") {
+    self.asset = asset; self.resources = resources; self.indexedHLS = indexedHLS; self.remoteHLS = remoteHLS
     self.playablePreparation = playablePreparation
-    primaryURL = indexedHLS?.asset.url ?? resources[0].asset.url
+    primaryURL = indexedHLS?.asset.url ?? remoteHLS?.asset.url ?? resources[0].asset.url
   }
-  func cancel() { for resource in resources { resource.cancel() }; indexedHLS?.cancel() }
+  func cancel() { for resource in resources { resource.cancel() }; indexedHLS?.cancel(); remoteHLS?.cancel() }
   func preparationStatistics() async -> [String: Int] {
     var result: [String: Int] = [:]
     for (index, resource) in resources.enumerated() {
@@ -36,6 +37,10 @@ final class PreparedRemoteMedia: @unchecked Sendable {
       guard let audio else { throw MTVError.message("索引播放需要独立音轨") }
       let result = try await IndexedHLSMedia.prepare(video: video, audio: audio)
       return PreparedRemoteMedia(asset: result.asset, resources: [], indexedHLS: result, playablePreparation: "indexed-fmp4")
+    }
+    if audio == nil, HLSPlaylistRewriter.isPlaylistURL(video.url) {
+      let result = try await RemoteHLSStream.prepare(request: video)
+      return PreparedRemoteMedia(asset: result.asset, resources: [], remoteHLS: result, playablePreparation: "remote-hls")
     }
     let videoStream = try RemoteHeaderStream(video)
     let audioStream = try audio.map(RemoteHeaderStream.init)

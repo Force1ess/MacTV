@@ -114,7 +114,12 @@ public struct MetadataStore {
         if !overview.isEmpty {
           item.localMetadata?.seriesOverview = overview
         }
-        if let poster = record.candidate.poster { item.localMetadata?.seriesPoster = poster }
+        if let poster = translated?.poster ?? record.candidate.poster { item.localMetadata?.seriesPoster = poster }
+        if let translated {
+          item.localMetadata?.canonicalSeriesKey = "\(translated.provider.rawValue):\(translated.externalID)"
+        } else {
+          item.localMetadata?.canonicalSeriesKey = "\(record.candidate.provider.rawValue):\(record.candidate.externalID)"
+        }
         item.metadataAttribution = record.candidate.attribution.absoluteString
       } else if original.localMetadata?.episode == nil,
         let record = records[original.id], record.candidate.kind == .movie,

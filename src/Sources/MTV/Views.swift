@@ -642,6 +642,16 @@ struct RootView: View {
                         .background(.black.opacity(0.8), in: Capsule()).padding(8)
                     }
                   }
+                  .overlay(alignment: .bottom) {
+                    if let progress = model.libraryCardProgress(for: item) {
+                      GeometryReader { bar in
+                        ZStack(alignment: .leading) {
+                          Rectangle().fill(.black.opacity(0.45))
+                          Rectangle().fill(.white.opacity(0.92)).frame(width: bar.size.width * progress)
+                        }
+                      }.frame(height: 4)
+                    }
+                  }
                 VStack(alignment: .leading, spacing: 7) {
                   Text(item.title).font(.system(size: 16, weight: .semibold))
                     .lineLimit(2, reservesSpace: true)
@@ -1019,13 +1029,44 @@ struct PlayerScreen: View {
         }.padding(.horizontal, 14).padding(.vertical, 10)
           .tvGlass(radius: 22)
 
-      }.padding(.horizontal, 28).padding(.bottom, 18).padding(.top, 28).background(
-        LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
+      }.padding(.horizontal, 28).padding(.bottom, 12).padding(.top, 20).background(
+        LinearGradient(colors: [.clear, .black.opacity(0.42)], startPoint: .top, endPoint: .bottom)
       )
       .opacity(model.playerControlsVisible && model.playbackInterruption == nil && !model.playbackCompleted ? 1 : 0)
       .allowsHitTesting(model.playerControlsVisible && model.playbackInterruption == nil && !model.playbackCompleted)
       .animation(
         reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.playerControlsVisible)
+      VStack(alignment: .trailing, spacing: 10) {
+        if model.playerVolumeHUDVisible, !model.playbackVolumeVisible {
+          let pct = Int((model.playbackVolume * 100).rounded())
+          let boosted = model.playbackVolume > 1.001
+          HStack(spacing: 10) {
+            Image(systemName: model.playbackVolume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+              .font(.system(size: 16, weight: .semibold))
+              .foregroundStyle(boosted ? .orange : .white)
+            ZStack(alignment: .leading) {
+              Capsule().fill(.white.opacity(0.22)).frame(width: 90, height: 5)
+              Capsule().fill(boosted ? Color.orange : Color.white)
+                .frame(width: 90 * CGFloat(min(1, max(0, model.playbackVolume / PlaybackVolumeControl.maxVolume))), height: 5)
+            }
+            Text("\(pct)%").font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
+              .foregroundStyle(boosted ? .orange : .white)
+              .frame(minWidth: 44, alignment: .trailing)
+          }
+          .padding(.horizontal, 16).padding(.vertical, 10)
+          .background(.black.opacity(0.68), in: Capsule())
+        }
+        if let seekText = model.playerSeekHUD, !model.playerControlsVisible {
+          Text(seekText)
+            .font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16).padding(.vertical, 9)
+            .background(.black.opacity(0.68), in: Capsule())
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+      .padding(.top, 24).padding(.trailing, 28)
+      .allowsHitTesting(false)
       if let message = model.playbackInterruption {
         TVPopupBackdrop()
         VStack(spacing: 24) {

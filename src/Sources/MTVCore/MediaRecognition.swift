@@ -15,6 +15,7 @@ public struct LocalMediaMetadata: Codable, Hashable, Sendable {
   public var metadataReadFailed: Bool? = nil
   public var movieTMDBID: Int? = nil
   public var isExtra: Bool? = nil
+  public var canonicalSeriesKey: String? = nil
 }
 
 public struct RecognizedFilename {
@@ -276,12 +277,26 @@ public struct LibraryCatalog {
       appendVersions(values, key: key, to: &rootCards)
     }
     catalog.root = rootCards
-    for (key, episodes) in groups {
+    var mergedGroups: [(key: String, episodes: [MediaItem])] = []
+    var canonicalToIndex: [String: Int] = [:]
+    for key in groups.keys.sorted() {
+      let episodes = groups[key]!
+      let canonical = episodes.lazy.compactMap { $0.localMetadata?.canonicalSeriesKey }.first
+      if let canonical, let existingIndex = canonicalToIndex[canonical] {
+        mergedGroups[existingIndex].episodes.append(contentsOf: episodes)
+      } else {
+        if let canonical { canonicalToIndex[canonical] = mergedGroups.count }
+        mergedGroups.append((key: key, episodes: episodes))
+      }
+    }
+    for (key, episodes) in mergedGroups {
       let ordered = episodes.sorted { $0.id < $1.id }
-      let first = ordered[0]
+      let preferred = ordered.first(where: { $0.localMetadata?.seriesPoster?.contains("image.tmdb.org") == true }) ?? ordered[0]
+      let first = preferred
       let title = first.localMetadata!.seriesTitle!
       let seriesID = "mtv:series:" + key
-      let seriesPoster = ordered.lazy.compactMap { $0.localMetadata?.seriesPoster }.first
+      let seriesPoster = ordered.lazy.compactMap { $0.localMetadata?.seriesPoster }.first(where: { $0.contains("image.tmdb.org") })
+        ?? ordered.lazy.compactMap { $0.localMetadata?.seriesPoster }.first
       let seasons = Dictionary(grouping: episodes) { $0.localMetadata!.season! }
       var seasonCards: [MediaItem] = []
       for season in seasons.keys.sorted() {

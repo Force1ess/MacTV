@@ -89,7 +89,7 @@ public final class MetadataClient: MetadataSearching, @unchecked Sendable {
     }
     if let tvdb = identifiers.thetvdb, tvdb > 0 { keys.append((String(tvdb), "tvdb_id")) }
     struct Find: Decodable {
-      struct Result: Decodable { let id: Int; let name: String; let overview: String }
+      struct Result: Decodable { let id: Int; let name: String; let overview: String; let poster_path: String? }
       let tv_results: [Result]
     }
     for (id, source) in keys {
@@ -100,8 +100,11 @@ public final class MetadataClient: MetadataSearching, @unchecked Sendable {
       guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 2_000_000 else { return nil }
       let results = try JSONDecoder().decode(Find.self, from: data).tv_results
       if results.count == 1, let match = results.first, MetadataStore.containsChinese(match.name) {
+        let poster = match.poster_path.flatMap { path in
+          path.hasPrefix("/") ? "https://image.tmdb.org/t/p/w500" + path : nil
+        }
         let result = MetadataCandidate(provider: .tmdb, externalID: match.id, kind: .series,
-          title: match.name, overview: match.overview)
+          title: match.name, overview: match.overview, poster: poster)
         try result.validate()
         return result
       }

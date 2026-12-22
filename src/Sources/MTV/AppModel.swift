@@ -493,6 +493,10 @@ struct LibraryScanObservation: Codable {
     : PlaybackVolumeControl.restored(UserDefaults.standard.object(forKey: PlaybackVolumeControl.preferenceKey) as? Float)
   @Published var playbackVolumeVisible = false
   @Published var playbackVolumeSelection = 1
+  @Published var playerVolumeHUDVisible = false
+  @Published var playerSeekHUD: String? = nil
+  private var playerVolumeHUDTask: Task<Void, Never>?
+  private var playerSeekHUDTask: Task<Void, Never>?
   var lastNonzeroVolume: Float = 1
   let avAudioBoost = AVAudioBoostController()
   private var volumeMonitor: Any?
@@ -871,6 +875,9 @@ struct LibraryScanObservation: Codable {
       pluginIssues = catalog.issues
     } catch { pluginIssues = [error.localizedDescription] }
     Task { await reloadPluginCatalog() }
+    if !CommandLine.arguments.contains("--ui-smoke") {
+      Task(priority: .utility) { await BilibiliDeviceIdentity.shared.warmUpIfNeeded() }
+    }
     volumeMonitor = NSEvent.addLocalMonitorForEvents(matching: .systemDefined) { [weak self] event in
       guard let self, NSApp.isActive, NSApp.keyWindow?.attachedSheet == nil,
         (self.playbackPresented || self.nativeMedia.item?.kind == .audio), event.subtype.rawValue == 8,
@@ -1967,12 +1974,15 @@ struct LibraryScanObservation: Codable {
       !CommandLine.arguments.contains("--ui-smoke") else { return }
     let identifiers = Set(library.compactMap { item -> Int? in
       guard let info = item.localMetadata, info.episode != nil,
-        !MetadataStore.containsChinese(info.seriesTitle ?? "") || !MetadataStore.containsChinese(info.seriesOverview ?? ""),
-        let attribution = item.metadataAttribution, attribution.hasPrefix("https://www.tvmaze.com/shows/") else { return nil }
-      return Int(attribution.split(separator: "/").last ?? "")
+        let attribution = item.metadataAttribution, attribution.hasPrefix("https://www.tvmaze.com/shows/"),
+        let showID = Int(attribution.split(separator: "/").last ?? "") else { return nil }
+      let needsText = !MetadataStore.containsChinese(info.seriesTitle ?? "") || !MetadataStore.containsChinese(info.seriesOverview ?? "")
+      let needsPoster = localizedSeries[showID]?.poster == nil
+      return (needsText || needsPoster) ? showID : nil
     })
     let pending = identifiers.sorted().filter { id in
-      localizedSeries[id] == nil && Date().timeIntervalSince(seriesLocalizationAttempts[id] ?? .distantPast) > 900
+      (localizedSeries[id] == nil || localizedSeries[id]?.poster == nil)
+        && Date().timeIntervalSince(seriesLocalizationAttempts[id] ?? .distantPast) > 900
     }
     guard !pending.isEmpty else { return }
     let configuredToken = metadata.tmdbToken
@@ -2688,16 +2698,28 @@ struct LibraryScanObservation: Codable {
         if playerControlsVisible {
           if playerTimelineFocused { movePlayerScrub(-10) } else { movePlayerControl(-1) }
           showPlayerControls()
-        } else { movePlayerScrub(-10) }
+        } else {
+          quickSeekPlayback(by: -10)
+        }
       case .right:
         if playerControlsVisible {
           if playerTimelineFocused { movePlayerScrub(10) } else { movePlayerControl(1) }
           showPlayerControls()
-        } else { movePlayerScrub(10) }
+        } else {
+          quickSeekPlayback(by: 10)
+        }
       case .up:
-        if playerScrub == nil { beginPlayerScrub() }
+        if playerControlsVisible {
+          if playerScrub == nil { beginPlayerScrub() }
+        } else {
+          adjustPlaybackVolumeWithHUD(PlaybackVolumeControl.step)
+        }
       case .down:
-        cancelPlayerScrub(); playerButton = 1; showPlayerControls()
+        if playerControlsVisible {
+          cancelPlayerScrub(); playerButton = 1; showPlayerControls()
+        } else {
+          adjustPlaybackVolumeWithHUD(-PlaybackVolumeControl.step)
+        }
       case .menu: showPlayerControls()
       case .select:
         if playerTimelineFocused { if playerScrub != nil { _ = commitPlayerScrub() } }
@@ -3449,6 +3471,31 @@ struct LibraryScanObservation: Codable {
       play(item, fromBeginning: fromBeginning)
     } else { stopPlayback() }
   }
+  func libraryCardProgress(for item: MediaItem) -> Double? {
+    guard item.source == "local", !item.isFolder else { return nil }
+    var bestRecord = resumeStore.record(for: item.id, source: item.source)
+    if item.isLibraryCollection {
+      var visited = Set<String>([item.id])
+      var stack = libraryCatalog.children[item.id] ?? []
+      while let current = stack.popLast() {
+        guard visited.insert(current.id).inserted else { continue }
+        if let rec = resumeStore.record(for: current.id, source: current.source) {
+          if let existing = bestRecord {
+            if (rec.updatedAt ?? .distantPast) > (existing.updatedAt ?? .distantPast) { bestRecord = rec }
+          } else {
+            bestRecord = rec
+          }
+        }
+        if current.isLibraryCollection, let nested = libraryCatalog.children[current.id] {
+          stack.append(contentsOf: nested)
+        }
+      }
+    }
+    guard let record = bestRecord, let duration = record.duration, duration > 0, record.resumablePosition > 0 else { return nil }
+    let ratio = record.position / duration
+    guard ratio > 0.01 && ratio < 0.98 else { return nil }
+    return min(1, max(0, ratio))
+  }
   private func lastWatchedAt(for item: MediaItem) -> Date? {
     var latest = resumeStore.record(for: item.id, source: item.source)?.updatedAt
     guard item.isLibraryCollection else { return latest }
@@ -3583,6 +3630,8 @@ struct LibraryScanObservation: Codable {
     automaticSubtitleTask?.cancel(); automaticSubtitleTask = nil
     playbackVolumeVisible = false
     playbackSpeedVisible = false
+    playerVolumeHUDVisible = false; playerVolumeHUDTask?.cancel(); playerVolumeHUDTask = nil
+    playerSeekHUD = nil; playerSeekHUDTask?.cancel(); playerSeekHUDTask = nil
     moduleContinuationGeneration = UUID(); moduleContinuationTask?.cancel(); moduleContinuationTask = nil
     checkingModuleContinuation = false; modulePlaybackContinuation = nil
     if invalidateRequest, playbackResolveTask != nil { playbackResolveTask?.cancel(); playbackResolveTask = nil; loading = false }
@@ -3758,6 +3807,27 @@ struct LibraryScanObservation: Codable {
     }
     showPlayerControls()
     return true
+  }
+  func quickSeekPlayback(by delta: Double) {
+    guard playbackPresented, !playbackCompleted, playbackInterruption == nil else { return }
+    let base = playerSeekPreview ?? elapsed
+    guard let target = PlaybackTimeline.target(base + delta, duration: duration) else { return }
+    _ = seekFromTimeline(target)
+    playerSeekHUD = delta < 0 ? "↺ \(Int(abs(delta)))s" : "↻ \(Int(delta))s"
+    playerSeekHUDTask?.cancel()
+    playerSeekHUDTask = Task { @MainActor [weak self] in
+      do { try await Task.sleep(for: .milliseconds(1100)) } catch { return }
+      self?.playerSeekHUD = nil
+    }
+  }
+  func adjustPlaybackVolumeWithHUD(_ delta: Float) {
+    adjustPlaybackVolume(delta)
+    playerVolumeHUDVisible = true
+    playerVolumeHUDTask?.cancel()
+    playerVolumeHUDTask = Task { @MainActor [weak self] in
+      do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+      self?.playerVolumeHUDVisible = false
+    }
   }
   func showPlayerControls() {
     guard playbackPresented else { return }
