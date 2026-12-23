@@ -86,20 +86,33 @@ struct TVButton<Content: View>: View {
         shape.fill(Color.primary.opacity(contrast == .increased ? 0.32 : 0.18))
       } else if !reduceTransparency && glassEnabled {
         ZStack {
-          // Soft feathered outer glow so the frosted pill melts smoothly into surrounding glass
           shape
-            .fill(Color.primary.opacity(contrast == .increased ? 0.18 : 0.11))
+            .fill(Color.primary.opacity(contrast == .increased ? 0.18 : 0.12))
             .blur(radius: 10)
-          shape.fill(.regularMaterial)
-          shape.fill(
-            LinearGradient(
-              colors: [
-                Color.primary.opacity(contrast == .increased ? 0.22 : 0.14),
-                Color.primary.opacity(contrast == .increased ? 0.12 : 0.05),
-              ],
-              startPoint: .top, endPoint: .bottom
+          if #available(macOS 26, *) {
+            shape
+              .fill(
+                LinearGradient(
+                  colors: [
+                    Color.primary.opacity(contrast == .increased ? 0.28 : 0.20),
+                    Color.primary.opacity(contrast == .increased ? 0.16 : 0.10),
+                  ],
+                  startPoint: .top, endPoint: .bottom
+                )
+              )
+              .glassEffect(.regular, in: shape)
+          } else {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(
+              LinearGradient(
+                colors: [
+                  Color.primary.opacity(contrast == .increased ? 0.26 : 0.18),
+                  Color.primary.opacity(contrast == .increased ? 0.14 : 0.08),
+                ],
+                startPoint: .top, endPoint: .bottom
+              )
             )
-          )
+          }
         }
       } else {
         shape.fill(Color.primary.opacity(contrast == .increased ? 0.34 : 0.22))
@@ -1041,55 +1054,61 @@ struct PlayerScreen: View {
       if let backdrop = model.documentationPlayerBackdrop {
         Artwork(address: backdrop).ignoresSafeArea()
       }
-      VStack(alignment: .leading, spacing: 8) {
-        Text(model.playbackTitle).font(.system(size: 22, weight: .semibold)).lineLimit(1)
-        if let item = model.playingItem {
-          let active = model.playerControlsVisible && model.playbackInterruption == nil
-          if item.source == "mtv.bilibili", !item.subtitle.isEmpty {
-            HStack(spacing: 7) {
-              Text(item.subtitle).font(.system(size: 14, weight: .medium)).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
-              if !item.overview.isEmpty {
-                Text("·").foregroundStyle(.secondary)
-                PlaybackMarquee(text: item.overview, active: active)
+      VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(model.playbackTitle)
+            .font(.system(size: 28, weight: .bold))
+            .tracking(-0.4)
+            .lineLimit(1)
+            .shadow(color: .black.opacity(0.55), radius: 10, y: 2)
+          if let item = model.playingItem {
+            let active = model.playerControlsVisible && model.playbackInterruption == nil
+            if item.source == "mtv.bilibili", !item.subtitle.isEmpty {
+              HStack(spacing: 7) {
+                Text(item.subtitle).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.78)).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
+                if !item.overview.isEmpty {
+                  Text("·").foregroundStyle(.white.opacity(0.55))
+                  PlaybackMarquee(text: item.overview, active: active)
+                }
               }
+            } else {
+              let summary = [item.subtitle, item.overview].filter { !$0.isEmpty }.joined(separator: " · ")
+              if !summary.isEmpty { PlaybackMarquee(text: summary, active: active).foregroundStyle(.white.opacity(0.78)) }
             }
-          } else {
-            let summary = [item.subtitle, item.overview].filter { !$0.isEmpty }.joined(separator: " · ")
-            if !summary.isEmpty { PlaybackMarquee(text: summary, active: active) }
+          }
+          if let message = model.mpvEngine?.subtitleError {
+            Text(message).font(.system(size: 14)).foregroundStyle(.white.opacity(0.72))
           }
         }
-        if let message = model.mpvEngine?.subtitleError { Text(message).font(.system(size: 15)).foregroundStyle(.secondary) }
-        VStack(spacing: 6) {
+        .padding(.horizontal, 6)
+
+        VStack(spacing: 10) {
           PlayerTimeline(model: model).id(model.playingItem?.id)
-          HStack(spacing: 8) {
-            ForEach(model.playerControlIndices, id: \.self) { index in
-              control(index, primary: index < 3)
+          HStack(spacing: 10) {
+            HStack(spacing: 6) {
+              ForEach(model.playerControlIndices.filter { [10, 0, 1, 2, 7].contains($0) }, id: \.self) { index in
+                transportControl(index)
+              }
+            }
+            Spacer(minLength: 16)
+            HStack(spacing: 8) {
+              ForEach(model.playerControlIndices.filter { ![10, 0, 1, 2, 7].contains($0) }, id: \.self) { index in
+                utilityControl(index)
+              }
             }
           }
-        }.padding(.horizontal, 16).padding(.vertical, 10)
-          .background(
-            ZStack {
-              RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial)
-              RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.black.opacity(0.24))
-            }
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(
-              LinearGradient(
-                colors: [.white.opacity(0.14), .white.opacity(0.05), .white.opacity(0.02)],
-                startPoint: .top, endPoint: .bottom
-              ),
-              lineWidth: 1
-            )
-          )
-          .shadow(color: .black.opacity(0.28), radius: 22, y: 8)
-
-      }.padding(.horizontal, 28).padding(.bottom, 14).padding(.top, 28).background(
+          .padding(.horizontal, 4)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .tvGlass(radius: 24)
+      }
+      .padding(.horizontal, 36).padding(.bottom, 22).padding(.top, 56)
+      .background(
         LinearGradient(
           stops: [
             .init(color: .clear, location: 0),
-            .init(color: .black.opacity(0.22), location: 0.45),
-            .init(color: .black.opacity(0.52), location: 1),
+            .init(color: .black.opacity(0.18), location: 0.42),
+            .init(color: .black.opacity(0.62), location: 1),
           ],
           startPoint: .top, endPoint: .bottom
         )
@@ -1104,46 +1123,50 @@ struct PlayerScreen: View {
           let boosted = model.playbackVolume > 1.001
           HStack(spacing: 10) {
             Image(systemName: model.playbackVolume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-              .font(.system(size: 16, weight: .semibold))
+              .font(.system(size: 15, weight: .semibold))
               .foregroundStyle(boosted ? .orange : .white)
             ZStack(alignment: .leading) {
-              Capsule().fill(.white.opacity(0.22)).frame(width: 90, height: 5)
+              Capsule().fill(.white.opacity(0.24)).frame(width: 88, height: 4.5)
               Capsule().fill(boosted ? Color.orange : Color.white)
-                .frame(width: 90 * CGFloat(min(1, max(0, model.playbackVolume / PlaybackVolumeControl.maxVolume))), height: 5)
+                .frame(width: 88 * CGFloat(min(1, max(0, model.playbackVolume / PlaybackVolumeControl.maxVolume))), height: 4.5)
             }
-            Text("\(pct)%").font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
+            Text("\(pct)%").font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
               .foregroundStyle(boosted ? .orange : .white)
-              .frame(minWidth: 44, alignment: .trailing)
+              .frame(minWidth: 42, alignment: .trailing)
           }
           .padding(.horizontal, 16).padding(.vertical, 10)
-          .background(.ultraThinMaterial, in: Capsule())
-          .background(.black.opacity(0.28), in: Capsule())
-          .overlay(
-            Capsule().strokeBorder(
-              LinearGradient(colors: [.white.opacity(0.15), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
-              lineWidth: 1
-            )
-          )
-          .shadow(color: .black.opacity(0.24), radius: 14, y: 4)
+          .background {
+            Capsule()
+              .fill(Color.black.opacity(0.36))
+              .tvGlass(radius: 999)
+              .overlay(
+                Capsule().strokeBorder(
+                  LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom),
+                  lineWidth: 0.75
+                )
+              )
+          }
         }
         if let seekText = model.playerSeekHUD, !model.playerControlsVisible {
           Text(seekText)
-            .font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
+            .font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, 16).padding(.vertical, 9)
-            .background(.ultraThinMaterial, in: Capsule())
-            .background(.black.opacity(0.28), in: Capsule())
-            .overlay(
-              Capsule().strokeBorder(
-                LinearGradient(colors: [.white.opacity(0.15), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
-                lineWidth: 1
-              )
-            )
-            .shadow(color: .black.opacity(0.24), radius: 14, y: 4)
+            .background {
+              Capsule()
+                .fill(Color.black.opacity(0.36))
+                .tvGlass(radius: 999)
+                .overlay(
+                  Capsule().strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom),
+                    lineWidth: 0.75
+                  )
+                )
+            }
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-      .padding(.top, 24).padding(.trailing, 28)
+      .padding(.top, 26).padding(.trailing, 36)
       .allowsHitTesting(false)
       if let message = model.playbackInterruption {
         TVPopupBackdrop()
@@ -1169,18 +1192,102 @@ struct PlayerScreen: View {
       if case .active = phase, TVPointerFocus.acceptsHover { model.showPlayerControls() }
     }
   }
-  private func control(_ index: Int, primary: Bool) -> some View {
+  @ViewBuilder private func playerPillBackground(selected: Bool, restingChip: Bool) -> some View {
+    if selected {
+      ZStack {
+        // Feathered ambient glow for smooth optical transition
+        Capsule()
+          .fill(Color.white.opacity(0.20))
+          .blur(radius: 12)
+        if #available(macOS 26, *) {
+          Capsule()
+            .fill(
+              LinearGradient(
+                colors: [.white.opacity(0.30), .white.opacity(0.16)],
+                startPoint: .top, endPoint: .bottom
+              )
+            )
+            .glassEffect(.regular, in: Capsule())
+        } else {
+          Capsule().fill(.ultraThinMaterial)
+          Capsule().fill(
+            LinearGradient(
+              colors: [.white.opacity(0.28), .white.opacity(0.14)],
+              startPoint: .top, endPoint: .bottom
+            )
+          )
+        }
+      }
+      .overlay(
+        Capsule().strokeBorder(
+          LinearGradient(
+            colors: [.white.opacity(0.38), .white.opacity(0.12), .clear],
+            startPoint: .top, endPoint: .bottom
+          ),
+          lineWidth: 0.75
+        )
+      )
+      .shadow(color: .black.opacity(0.24), radius: 12, y: 4)
+    } else if restingChip {
+      Capsule()
+        .fill(Color.white.opacity(0.08))
+        .overlay(
+          Capsule().strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
+        )
+    }
+  }
+  private func transportControl(_ index: Int) -> some View {
     let enabled = index == 7 ? model.canStepVideo(1) : index == 10 ? model.canStepVideo(-1) : true
-    return TVButton(selected: !model.playerTimelineFocused && model.playerButton == index, action: { model.cancelPlayerScrub(); model.playerButton = index; model.playerCommand(index) }, hover: {
+    let selected = !model.playerTimelineFocused && model.playerButton == index
+    let isPlayPause = index == 1
+    return Button {
+      model.cancelPlayerScrub(); model.playerButton = index; model.playerCommand(index)
+    } label: {
+      Image(systemName: isPlayPause && model.paused ? "play.fill" : symbols[index])
+        .font(.system(size: isPlayPause ? 24 : (index == 0 || index == 2 ? 20 : 17), weight: .semibold))
+        .foregroundStyle(.white.opacity(selected ? 1 : 0.88))
+        .frame(width: isPlayPause ? 74 : 48, height: 46)
+        .background(playerPillBackground(selected: selected, restingChip: false))
+        .contentShape(Capsule())
+    }
+    .buttonStyle(.plain).focusable(false)
+    .accessibilityLabel(labels[index])
+    .scaleEffect(selected && !reduceMotion ? 1.06 : 1)
+    .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: selected)
+    .tvPointerFocus {
       model.cancelPlayerScrub(); model.playerButton = index; model.showPlayerControls()
-    }) {
-      VStack(spacing: 4) {
-        Image(systemName: index == 1 && model.paused ? "play.fill" : symbols[index])
-          .font(.system(size: primary ? 27 : 20, weight: .medium))
-        Text(index == 8 ? String(format: "%g×", model.playbackRate) : index == 11 ? model.bilibiliActualQualityTitle : labels[index])
-          .font(.system(size: 12, weight: .medium)).lineLimit(1)
-      }.frame(maxWidth: .infinity, minHeight: 54)
-    }.disabled(!enabled).opacity(enabled ? 1 : 0.38)
+    }
+    .disabled(!enabled).opacity(enabled ? 1 : 0.34)
+  }
+  private func utilityControl(_ index: Int) -> some View {
+    let selected = !model.playerTimelineFocused && model.playerButton == index
+    let text = index == 8 ? String(format: "%g×", model.playbackRate) : index == 11 ? model.bilibiliActualQualityTitle : labels[index]
+    return Button {
+      model.cancelPlayerScrub(); model.playerButton = index; model.playerCommand(index)
+    } label: {
+      HStack(spacing: 6) {
+        if index != 8 {
+          Image(systemName: symbols[index])
+            .font(.system(size: 14, weight: .semibold))
+        }
+        Text(text)
+          .font(.system(size: 14, weight: .semibold))
+          .monospacedDigit()
+          .lineLimit(1)
+      }
+      .foregroundStyle(.white.opacity(selected ? 1 : 0.86))
+      .padding(.horizontal, 15)
+      .frame(height: 40)
+      .background(playerPillBackground(selected: selected, restingChip: true))
+      .contentShape(Capsule())
+    }
+    .buttonStyle(.plain).focusable(false)
+    .accessibilityLabel(labels[index])
+    .scaleEffect(selected && !reduceMotion ? 1.05 : 1)
+    .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: selected)
+    .tvPointerFocus {
+      model.cancelPlayerScrub(); model.playerButton = index; model.showPlayerControls()
+    }
   }
   func clock(_ value: Double) -> String {
     guard value.isFinite else { return "--:--" }
