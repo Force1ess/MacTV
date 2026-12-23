@@ -86,19 +86,23 @@ struct TVButton<Content: View>: View {
         shape.fill(Color.primary.opacity(contrast == .increased ? 0.32 : 0.18))
       } else if !reduceTransparency && glassEnabled {
         ZStack {
+          // Soft feathered outer glow so the frosted pill melts smoothly into surrounding glass
+          shape
+            .fill(Color.primary.opacity(contrast == .increased ? 0.18 : 0.11))
+            .blur(radius: 10)
           shape.fill(.regularMaterial)
           shape.fill(
             LinearGradient(
               colors: [
-                Color.primary.opacity(contrast == .increased ? 0.26 : 0.18),
-                Color.primary.opacity(contrast == .increased ? 0.16 : 0.09),
+                Color.primary.opacity(contrast == .increased ? 0.22 : 0.14),
+                Color.primary.opacity(contrast == .increased ? 0.12 : 0.05),
               ],
               startPoint: .top, endPoint: .bottom
             )
           )
         }
       } else {
-        shape.fill(Color.primary.opacity(contrast == .increased ? 0.34 : 0.24))
+        shape.fill(Color.primary.opacity(contrast == .increased ? 0.34 : 0.22))
       }
     } else {
       Color.clear
@@ -113,17 +117,18 @@ struct TVButton<Content: View>: View {
         shape.strokeBorder(
           LinearGradient(
             colors: [
-              Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.88 : 0.68) : 0),
-              Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.80 : 0.28) : 0),
+              Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.85 : 0.26) : 0),
+              Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.78 : 0.10) : 0),
+              Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.72 : 0.04) : 0),
             ],
             startPoint: .top, endPoint: .bottom
           ),
-          lineWidth: subtleFocus ? 2.5 : 1.5
+          lineWidth: subtleFocus ? 2.5 : 1
         )
       )
       .brightness(selected && showsFocusRing && subtleFocus ? 0.06 : 0)
       .scaleEffect(selected && showsFocusRing && subtleFocus && !reduceMotion ? 1.025 : 1)
-      .shadow(color: .black.opacity(selected && showsFocusRing ? 0.30 : 0), radius: 14, y: 6)
+      .shadow(color: .black.opacity(selected && showsFocusRing ? 0.22 : 0), radius: 14, y: 5)
       .animation(
         reduceMotion ? nil : (subtleFocus ? .timingCurve(0.22, 0.8, 0.25, 1, duration: 0.18) : .spring(response: 0.32, dampingFraction: 0.82)), value: selected
       )
@@ -1061,11 +1066,33 @@ struct PlayerScreen: View {
               control(index, primary: index < 3)
             }
           }
-        }.padding(.horizontal, 14).padding(.vertical, 10)
-          .tvGlass(radius: 22)
+        }.padding(.horizontal, 16).padding(.vertical, 10)
+          .background(
+            ZStack {
+              RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial)
+              RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.black.opacity(0.24))
+            }
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(
+              LinearGradient(
+                colors: [.white.opacity(0.14), .white.opacity(0.05), .white.opacity(0.02)],
+                startPoint: .top, endPoint: .bottom
+              ),
+              lineWidth: 1
+            )
+          )
+          .shadow(color: .black.opacity(0.28), radius: 22, y: 8)
 
-      }.padding(.horizontal, 28).padding(.bottom, 12).padding(.top, 20).background(
-        LinearGradient(colors: [.clear, .black.opacity(0.42)], startPoint: .top, endPoint: .bottom)
+      }.padding(.horizontal, 28).padding(.bottom, 14).padding(.top, 28).background(
+        LinearGradient(
+          stops: [
+            .init(color: .clear, location: 0),
+            .init(color: .black.opacity(0.22), location: 0.45),
+            .init(color: .black.opacity(0.52), location: 1),
+          ],
+          startPoint: .top, endPoint: .bottom
+        )
       )
       .opacity(model.playerControlsVisible && model.playbackInterruption == nil && !model.playbackCompleted ? 1 : 0)
       .allowsHitTesting(model.playerControlsVisible && model.playbackInterruption == nil && !model.playbackCompleted)
@@ -1089,18 +1116,30 @@ struct PlayerScreen: View {
               .frame(minWidth: 44, alignment: .trailing)
           }
           .padding(.horizontal, 16).padding(.vertical, 10)
-          .background(.regularMaterial, in: Capsule())
-          .background(.black.opacity(0.32), in: Capsule())
-          .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+          .background(.ultraThinMaterial, in: Capsule())
+          .background(.black.opacity(0.28), in: Capsule())
+          .overlay(
+            Capsule().strokeBorder(
+              LinearGradient(colors: [.white.opacity(0.15), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
+              lineWidth: 1
+            )
+          )
+          .shadow(color: .black.opacity(0.24), radius: 14, y: 4)
         }
         if let seekText = model.playerSeekHUD, !model.playerControlsVisible {
           Text(seekText)
             .font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, 16).padding(.vertical, 9)
-            .background(.regularMaterial, in: Capsule())
-            .background(.black.opacity(0.32), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+            .background(.ultraThinMaterial, in: Capsule())
+            .background(.black.opacity(0.28), in: Capsule())
+            .overlay(
+              Capsule().strokeBorder(
+                LinearGradient(colors: [.white.opacity(0.15), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
+                lineWidth: 1
+              )
+            )
+            .shadow(color: .black.opacity(0.24), radius: 14, y: 4)
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)

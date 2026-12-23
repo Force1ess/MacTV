@@ -9,13 +9,13 @@ Browse your poster wall with a remote or trackpad, play movies from disks and cl
 <table>
   <tr><th>Poster wall</th><th>Bilibili</th></tr>
   <tr>
-    <td width="50%"><img src="screenshots/library.png" alt="Poster wall"></td>
-    <td width="50%"><img src="screenshots/bilibili.png" alt="Bilibili"></td>
+    <td width="50%"><img src="screenshots/library.jpg" alt="Poster wall"></td>
+    <td width="50%"><img src="screenshots/bilibili.jpg" alt="Bilibili"></td>
   </tr>
   <tr><th>Quark Drive</th><th>Playback</th></tr>
   <tr>
-    <td width="50%"><img src="screenshots/quark.png" alt="Quark Drive"></td>
-    <td width="50%"><img src="screenshots/player.png" alt="Playback"></td>
+    <td width="50%"><img src="screenshots/quark.jpg" alt="Quark Drive"></td>
+    <td width="50%"><img src="screenshots/player.jpg" alt="Playback"></td>
   </tr>
 </table>
 

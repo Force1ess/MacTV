@@ -9,13 +9,13 @@
 <table>
   <tr><th>影片海报墙</th><th>哔哩哔哩</th></tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/library.png" alt="影片海报墙"></td>
-    <td width="50%"><img src="docs/screenshots/bilibili.png" alt="哔哩哔哩"></td>
+    <td width="50%"><img src="docs/screenshots/library.jpg" alt="影片海报墙"></td>
+    <td width="50%"><img src="docs/screenshots/bilibili.jpg" alt="哔哩哔哩"></td>
   </tr>
   <tr><th>夸克网盘</th><th>播放界面</th></tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/quark.png" alt="夸克网盘"></td>
-    <td width="50%"><img src="docs/screenshots/player.png" alt="播放界面"></td>
+    <td width="50%"><img src="docs/screenshots/quark.jpg" alt="夸克网盘"></td>
+    <td width="50%"><img src="docs/screenshots/player.jpg" alt="播放界面"></td>
   </tr>
 </table>
 
