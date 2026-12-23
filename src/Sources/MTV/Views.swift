@@ -71,29 +71,59 @@ private let accent = Color.primary.opacity(0.86)
 struct TVButton<Content: View>: View {
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.tvGlassEnabled) private var glassEnabled
   let selected: Bool
   var showsFocusRing = true
   var subtleFocus = false
   let action: () -> Void
   let hover: () -> Void
   @ViewBuilder let content: () -> Content
+  @ViewBuilder private var focusBackground: some View {
+    let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+    if selected && showsFocusRing {
+      if subtleFocus {
+        shape.fill(Color.primary.opacity(contrast == .increased ? 0.32 : 0.18))
+      } else if !reduceTransparency && glassEnabled {
+        ZStack {
+          shape.fill(.regularMaterial)
+          shape.fill(
+            LinearGradient(
+              colors: [
+                Color.primary.opacity(contrast == .increased ? 0.26 : 0.18),
+                Color.primary.opacity(contrast == .increased ? 0.16 : 0.09),
+              ],
+              startPoint: .top, endPoint: .bottom
+            )
+          )
+        }
+      } else {
+        shape.fill(Color.primary.opacity(contrast == .increased ? 0.34 : 0.24))
+      }
+    } else {
+      Color.clear
+    }
+  }
   var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
     Button(action: action) { content().contentShape(Rectangle()) }
       .buttonStyle(.plain).focusable(false)
-      .background(
-        selected && showsFocusRing ? Color.primary.opacity(contrast == .increased ? 0.32 : 0.18) : .clear,
-        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-      )
+      .background(focusBackground)
       .overlay(
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-          .strokeBorder(
-            Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.85 : 0.72) : 0),
-            lineWidth: subtleFocus ? 2.5 : 2
-          )
+        shape.strokeBorder(
+          LinearGradient(
+            colors: [
+              Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.88 : 0.68) : 0),
+              Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.80 : 0.28) : 0),
+            ],
+            startPoint: .top, endPoint: .bottom
+          ),
+          lineWidth: subtleFocus ? 2.5 : 1.5
+        )
       )
       .brightness(selected && showsFocusRing && subtleFocus ? 0.06 : 0)
       .scaleEffect(selected && showsFocusRing && subtleFocus && !reduceMotion ? 1.025 : 1)
-      .shadow(color: .black.opacity(selected && showsFocusRing ? 0.25 : 0), radius: 12, y: 6)
+      .shadow(color: .black.opacity(selected && showsFocusRing ? 0.30 : 0), radius: 14, y: 6)
       .animation(
         reduceMotion ? nil : (subtleFocus ? .timingCurve(0.22, 0.8, 0.25, 1, duration: 0.18) : .spring(response: 0.32, dampingFraction: 0.82)), value: selected
       )
@@ -1059,14 +1089,18 @@ struct PlayerScreen: View {
               .frame(minWidth: 44, alignment: .trailing)
           }
           .padding(.horizontal, 16).padding(.vertical, 10)
-          .background(.black.opacity(0.68), in: Capsule())
+          .background(.regularMaterial, in: Capsule())
+          .background(.black.opacity(0.32), in: Capsule())
+          .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
         }
         if let seekText = model.playerSeekHUD, !model.playerControlsVisible {
           Text(seekText)
             .font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, 16).padding(.vertical, 9)
-            .background(.black.opacity(0.68), in: Capsule())
+            .background(.regularMaterial, in: Capsule())
+            .background(.black.opacity(0.32), in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
