@@ -59,6 +59,14 @@ public struct PlaybackResumeStore {
     guard let bytes = try? JSONEncoder().encode(record) else { return }
     defaults.set(bytes, forKey: key)
   }
+  public func clear(for id: String, source: String = "local") {
+    if let key = key(for: id, source: source) {
+      defaults.removeObject(forKey: key)
+    }
+    if source == "local" {
+      defaults.removeObject(forKey: "resume." + id)
+    }
+  }
   public func removeTestDomain() {
     if let testDomain { defaults.removePersistentDomain(forName: testDomain) }
   }

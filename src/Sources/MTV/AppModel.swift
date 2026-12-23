@@ -74,6 +74,10 @@ struct LibraryScanObservation: Codable {
   lazy var continueWatching = ContinueWatchingController(store: resumeStore)
   lazy var watchlist = WatchlistController(store: resumeStore)
   private var watchlistSubscription: AnyCancellable?
+  let itemActions = ItemActionController()
+  private var itemActionsSubscription: AnyCancellable?
+  @Published var toastMessage: String?
+  private var toastTask: Task<Void, Never>?
   private var historySubscription: AnyCancellable?
   var savedContentReturn: SavedContentReturn?
   var historyReturnEntryID: String? { savedContentReturn?.shelf == .history ? savedContentReturn?.id : nil }
@@ -869,6 +873,7 @@ struct LibraryScanObservation: Codable {
     continueWatching.onUpdate = { [weak self] previous in self?.historyDidUpdate(previous) }
     continueWatching.onOpen = { [weak self] entry in self?.openSavedContent(entry.context, shelf: .history) }
     watchlistSubscription = watchlist.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    itemActionsSubscription = itemActions.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     watchlist.onUpdate = { [weak self] previous in self?.watchlistDidUpdate(previous) }
     watchlist.onOpen = { [weak self] context in self?.openSavedContent(context, shelf: .watchlist) }
     if !CommandLine.arguments.contains("--ui-smoke") {
@@ -1606,7 +1611,7 @@ struct LibraryScanObservation: Codable {
     nativeMedia.close()
     mediaSessionConsent = nil
     libraryBrowser.close()
-    historyOpenID = UUID(); savedContentReturn = nil; continueWatching.menuID = nil; watchlist.menuID = nil
+    historyOpenID = UUID(); savedContentReturn = nil; continueWatching.menuID = nil; watchlist.menuID = nil; itemActions.close()
     sourceSwitchID = UUID()
     pendingOverviewItem = nil
     libraryOverview.close()
@@ -1903,7 +1908,7 @@ struct LibraryScanObservation: Codable {
     guard let detail else { return false }
     return detailControls(for: detail).count > 2
   }
-  enum DetailControl: Hashable { case play, restart, metadata, collection, watchlist, close }
+  enum DetailControl: Hashable { case play, restart, metadata, collection, watchlist, actions, close }
   func resumeRecord(for item: MediaItem) -> PlaybackResumeRecord? {
     guard !item.isFolder, !item.isLibraryCollection else { return nil }
     return resumeStore.record(for: item.id, source: item.source)
@@ -1914,6 +1919,7 @@ struct LibraryScanObservation: Codable {
     if item.source == "local" { controls.append(.metadata) }
     else if canOpenCollection(item) { controls.append(.collection) }
     if canWatchlist(item) { controls.append(.watchlist) }
+    if !itemActionOptions(for: item).isEmpty { controls.append(.actions) }
     return controls + [.close]
   }
   func performDetailControl(_ control: DetailControl, item: MediaItem) {
@@ -1923,7 +1929,292 @@ struct LibraryScanObservation: Codable {
     case .metadata: presentMetadata(for: item)
     case .collection: openCollection(item)
     case .watchlist: toggleWatchlist(item)
+    case .actions: presentItemActions(for: item)
     case .close: closeHistoryDetail()
+    }
+  }
+  func showToast(_ message: String) {
+    toastTask?.cancel()
+    toastMessage = message
+    toastTask = Task {
+      try? await Task.sleep(nanoseconds: 2_600_000_000)
+      guard !Task.isCancelled else { return }
+      if toastMessage == message { toastMessage = nil }
+    }
+  }
+  func focusedGridMediaItem() -> MediaItem? {
+    guard section == .home || section == .library || section == .bilibili else { return nil }
+    let index = (focus.row - mediaFocusOffset) * gridColumns + focus.column
+    guard focus.row >= mediaFocusOffset, index >= 0, index < visibleItems.count else { return nil }
+    return visibleItems[index]
+  }
+  func itemActionOptions(for item: MediaItem) -> [ItemActionOption] {
+    let target = libraryCatalog.singlePlayableEpisode(of: item) ?? item
+    var options: [ItemActionOption] = []
+    let cwID = continueWatching.entries.first(where: {
+      $0.context.mediaID == target.id && $0.context.sourceID == target.source
+    })?.id
+    let hasResume = (resumeRecord(for: target)?.resumablePosition ?? 0) > 0
+
+    if item.source == "mtv.bilibili" && !item.isFolder {
+      let inWatchLater = section == .bilibili && activePlugin?.id == "mtv.bilibili"
+        && bilibiliChannel == .watchLater && modulePath.isEmpty
+      if inWatchLater {
+        options.append(ItemActionOption(
+          id: "bili-wl-remove", title: L("从稍后再看移除"),
+          symbol: "clock.badge.xmark", kind: .bilibiliWatchLaterRemove))
+      } else {
+        options.append(ItemActionOption(
+          id: "bili-wl-add", title: L("加入稍后再看"),
+          symbol: "clock.badge.plus", kind: .bilibiliWatchLaterAdd))
+      }
+      options.append(ItemActionOption(
+        id: "bili-favorites", title: L("加入 / 管理收藏夹"),
+        subtitle: L("选择要加入或移出的哔哩哔哩收藏夹"),
+        symbol: "star.square.on.square", kind: .bilibiliFavorites))
+      if canOpenCollection(item) {
+        options.append(ItemActionOption(
+          id: "bili-collection", title: L("查看分 P 选集"),
+          symbol: "list.bullet.rectangle", kind: .openCollection))
+      }
+    }
+
+    if item.source == "mtv.quark", !item.isFolder, item.kind != .photo {
+      options.append(ItemActionOption(
+        id: "quark-original", title: L("以原画播放"),
+        subtitle: L("使用原文件流，保留内嵌音轨与字幕"),
+        symbol: "sparkles.tv", kind: .playOriginal))
+    }
+
+    if canWatchlist(target) {
+      let saved = watchlist.contains(target)
+      options.append(ItemActionOption(
+        id: "watchlist", title: saved ? L("移出待看片单") : L("加入待看片单"),
+        symbol: saved ? "bookmark.slash" : "bookmark.fill",
+        kind: .toggleWatchlist(inWatchlist: saved)))
+    }
+    if let cwID {
+      options.append(ItemActionOption(
+        id: "cw-remove", title: L("移出继续观看"),
+        symbol: "minus.circle", kind: .removeContinueWatching(entryID: cwID)))
+    }
+    if hasResume {
+      options.append(ItemActionOption(
+        id: "clear-resume", title: L("清除观看进度"),
+        symbol: "arrow.counterclockwise", kind: .clearResume))
+      options.append(ItemActionOption(
+        id: "mark-watched", title: L("标记为已看完"),
+        subtitle: L("清除播放进度并从继续观看移除"),
+        symbol: "checkmark.circle", kind: .markWatched(continueWatchingID: cwID)))
+    }
+
+    if item.source == "local" {
+      if item.kind != .extras {
+        options.append(ItemActionOption(
+          id: "metadata", title: L("匹配海报与资料"),
+          symbol: "wand.and.stars", kind: .matchMetadata))
+      }
+      if !target.isFolder, !target.isLibraryCollection,
+        let raw = target.url, let url = URL(string: raw), url.isFileURL,
+        target.localMetadata?.sourceReachable != false {
+        options.append(ItemActionOption(
+          id: "local-trash", title: L("移至废纸篓…"),
+          subtitle: L("移至系统废纸篓并从当前列表移除"),
+          symbol: "trash", isDestructive: true, kind: .localTrash))
+      }
+    }
+
+    if item.source == "mtv.quark" {
+      options.append(ItemActionOption(
+        id: "quark-delete", title: L("移入夸克回收站…"),
+        subtitle: L("删除到夸克网盘回收站，可随时恢复"),
+        symbol: "trash", isDestructive: true, kind: .quarkDelete))
+    }
+
+    return options
+  }
+  func presentItemActions(for item: MediaItem, triggering initialOption: ItemActionOption? = nil) {
+    let options = itemActionOptions(for: item)
+    guard !options.isEmpty else { return }
+    itemActions.present(
+      item: item,
+      options: options,
+      execute: { [weak self] item, option in self?.executeItemAction(option, for: item) },
+      toggleFavorite: { [weak self] item, folder in self?.toggleBilibiliFavorite(item: item, folder: folder) }
+    )
+    if let initialOption, let index = options.firstIndex(where: { $0.id == initialOption.id }) {
+      itemActions.selection = index
+      itemActions.activate()
+    }
+  }
+  func executeItemAction(_ option: ItemActionOption, for item: MediaItem) {
+    let target = libraryCatalog.singlePlayableEpisode(of: item) ?? item
+    switch option.kind {
+    case .playOriginal:
+      itemActions.close()
+      play(item, preferOriginal: true)
+    case .toggleWatchlist(let inWatchlist):
+      toggleWatchlist(target)
+      itemActions.close()
+      showToast(inWatchlist ? L("已移出待看片单") : L("已加入待看片单"))
+    case .removeContinueWatching(let entryID):
+      try? resumeStore.forgetHistory(entryID)
+      continueWatching.reload()
+      itemActions.close()
+      showToast(L("已移出继续观看"))
+    case .clearResume:
+      resumeStore.clear(for: target.id, source: target.source)
+      continueWatching.reload()
+      rootBrowseCache = nil
+      itemActions.close()
+      showToast(L("已清除观看进度"))
+    case .markWatched(let cwID):
+      resumeStore.clear(for: target.id, source: target.source)
+      if let cwID { try? resumeStore.forgetHistory(cwID) }
+      continueWatching.reload()
+      rootBrowseCache = nil
+      itemActions.close()
+      showToast(L("已标记为已看完"))
+    case .matchMetadata:
+      itemActions.close()
+      presentMetadata(for: item)
+    case .openCollection:
+      itemActions.close()
+      openCollection(item)
+    case .bilibiliWatchLaterAdd:
+      runPluginManage(pluginID: "mtv.bilibili", input: [
+        "operation": "watchLaterAdd", "reference": item.reference ?? item.id
+      ]) { [weak self] message in
+        self?.itemActions.close()
+        self?.showToast(message ?? L("已加入稍后再看"))
+      }
+    case .bilibiliWatchLaterRemove:
+      runPluginManage(pluginID: "mtv.bilibili", input: [
+        "operation": "watchLaterRemove", "reference": item.reference ?? item.id
+      ]) { [weak self] message in
+        guard let self else { return }
+        if self.section == .bilibili, self.activePlugin?.id == "mtv.bilibili",
+          self.bilibiliChannel == .watchLater, self.modulePath.isEmpty {
+          self.removeOnlineItem(id: item.id)
+        }
+        self.itemActions.close()
+        self.showToast(message ?? L("已从稍后再看移除"))
+      }
+    case .bilibiliFavorites:
+      loadBilibiliFavoriteFolders(for: item)
+    case .quarkDelete:
+      runPluginManage(pluginID: "mtv.quark", input: [
+        "operation": "delete", "reference": item.reference ?? item.id
+      ]) { [weak self] message in
+        guard let self else { return }
+        self.removeOnlineItem(id: item.id)
+        self.forgetSavedEntries(mediaID: item.id, sourceID: "mtv.quark")
+        self.itemActions.close()
+        self.showToast(message ?? L("已移入夸克回收站"))
+      }
+    case .localTrash:
+      trashLocalItem(item, target: target)
+    }
+  }
+  private struct PluginManageResponse: Decodable {
+    let ok: Bool?
+    let removedFromList: Bool?
+    let message: String?
+  }
+  private struct BilibiliFoldersResponse: Decodable {
+    let folders: [BilibiliFavoriteFolder]
+  }
+  private func runPluginManage(
+    pluginID: String, input: [String: String], onSuccess: @escaping @MainActor (String?) -> Void
+  ) {
+    guard let plugin = plugins.first(where: { $0.id == pluginID }) else {
+      if itemActions.isPresented { itemActions.setBusy(false, error: L("未找到对应模块")) }
+      else { notice = L("未找到对应模块") }
+      return
+    }
+    if itemActions.isPresented { itemActions.setBusy(true) }
+    Task {
+      do {
+        let data = try await PluginClient.execute(plugin, action: "manage", input: input, sessionAccess: moduleSessionAccess)
+        let response = try? JSONDecoder().decode(PluginManageResponse.self, from: data)
+        onSuccess(response?.message)
+      } catch {
+        if itemActions.isPresented { itemActions.setBusy(false, error: error.localizedDescription) }
+        else { notice = error.localizedDescription }
+      }
+    }
+  }
+  private func loadBilibiliFavoriteFolders(for item: MediaItem) {
+    guard let plugin = plugins.first(where: { $0.id == "mtv.bilibili" }) else {
+      itemActions.setBusy(false, error: L("未找到哔哩哔哩模块"))
+      return
+    }
+    itemActions.setBusy(true)
+    Task {
+      do {
+        let data = try await PluginClient.execute(
+          plugin, action: "manage",
+          input: ["operation": "favoriteFolders", "reference": item.reference ?? item.id],
+          sessionAccess: moduleSessionAccess)
+        let response = try JSONDecoder().decode(BilibiliFoldersResponse.self, from: data)
+        itemActions.showBilibiliFolders(response.folders)
+      } catch {
+        itemActions.setBusy(false, error: error.localizedDescription)
+      }
+    }
+  }
+  private func toggleBilibiliFavorite(item: MediaItem, folder: BilibiliFavoriteFolder) {
+    let mode = folder.contains ? "remove" : "add"
+    runPluginManage(pluginID: "mtv.bilibili", input: [
+      "operation": "favoriteDeal",
+      "reference": item.reference ?? item.id,
+      "folderID": folder.id,
+      "mode": mode
+    ]) { [weak self] _ in
+      guard let self else { return }
+      let nowContains = !folder.contains
+      self.itemActions.updateFavoriteState(folderID: folder.id, contains: nowContains)
+      if !nowContains, self.section == .bilibili, self.activePlugin?.id == "mtv.bilibili",
+        self.modulePath.last?.reference == "fav:\(folder.id)" {
+        self.removeOnlineItem(id: item.id)
+      }
+      self.showToast(nowContains ? L("已加入「\(folder.title)」") : L("已移出「\(folder.title)」"))
+    }
+  }
+  private func removeOnlineItem(id: String) {
+    online.removeAll { $0.id == id }
+    if detail?.id == id { detail = nil }
+    rebuildFocus()
+  }
+  private func forgetSavedEntries(mediaID: String, sourceID: String) {
+    for entry in continueWatching.entries where entry.context.mediaID == mediaID && entry.context.sourceID == sourceID {
+      try? resumeStore.forgetHistory(entry.id)
+    }
+    for entry in watchlist.entries where entry.mediaID == mediaID && entry.sourceID == sourceID {
+      try? resumeStore.removeFromWatchlist(entry.id)
+    }
+    continueWatching.reload()
+    watchlist.reload()
+  }
+  private func trashLocalItem(_ item: MediaItem, target: MediaItem) {
+    guard let raw = target.url, let url = URL(string: raw), url.isFileURL else {
+      itemActions.setBusy(false, error: L("无法定位要移除的本地文件"))
+      return
+    }
+    do {
+      try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+      rawLibrary.removeAll { $0.id == target.id }
+      library.removeAll { $0.id == target.id }
+      resumeStore.clear(for: target.id, source: "local")
+      forgetSavedEntries(mediaID: target.id, sourceID: "local")
+      libraryCatalog = LibraryCatalog.build(library)
+      rootBrowseCache = nil
+      if detail?.id == target.id || detail?.id == item.id { detail = nil }
+      rebuildFocus()
+      itemActions.close()
+      showToast(L("已移至废纸篓"))
+    } catch {
+      itemActions.setBusy(false, error: L("移至废纸篓失败：") + error.localizedDescription)
     }
   }
   func openCollection(_ item: MediaItem) {
@@ -2421,6 +2712,10 @@ struct LibraryScanObservation: Codable {
       }
       return
     }
+    if itemActions.isPresented, notice == nil {
+      itemActions.handle(action)
+      return
+    }
     if continueWatching.menuID != nil, notice == nil {
       switch action {
       case .left, .up: continueWatching.menuIndex = max(0, continueWatching.menuIndex - 1)
@@ -2749,7 +3044,7 @@ struct LibraryScanObservation: Codable {
       switch action {
       case .left: detailAction = max(0, detailAction - 1)
       case .right: detailAction = min(detail.map { detailControls(for: $0).count - 1 } ?? 0, detailAction + 1)
-      case .menu: break
+      case .menu: if let detail { presentItemActions(for: detail) }
       case .back, .home:
         playbackRequestID = UUID()
         loading = false
@@ -2796,6 +3091,8 @@ struct LibraryScanObservation: Codable {
         continueWatching.menu(continueWatching.entries[focus.column].id)
       } else if section == .home, focus.row == watchlistRow, watchlist.entries.indices.contains(focus.column) {
         watchlist.menu(watchlist.entries[focus.column].id)
+      } else if let focusedItem = focusedGridMediaItem() {
+        presentItemActions(for: focusedItem)
       } else { navigate(.settings) }
     default: break
     }
@@ -2986,7 +3283,7 @@ struct LibraryScanObservation: Codable {
       ? (currentSMBProfile == nil && currentSMBBoundary == nil ? L("你的影片库") : L("NAS 影片库"))
       : (plugins.first { $0.id == item.source }?.title ?? L("应用"))
   }
-  func play(_ item: MediaItem, fromBeginning: Bool = false, sessionAccessOverride: PluginClient.SessionAccess? = nil, switchingVideo: Bool = false) {
+  func play(_ item: MediaItem, fromBeginning: Bool = false, preferOriginal: Bool = false, sessionAccessOverride: PluginClient.SessionAccess? = nil, switchingVideo: Bool = false) {
     if item.kind == .photo || item.kind == .audio { openNativeMedia(item); return }
     mediaSessionConsent = nil
     guard !foregroundLoading else { return }
@@ -3020,7 +3317,7 @@ struct LibraryScanObservation: Codable {
             if !ext.isEmpty, ext.count <= 8, ext.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) {
               resolveInput["container"] = ext
             }
-            if ext == "mkv" || (CommandLine.arguments.contains("--ui-smoke") && CommandLine.arguments.contains("--benchmark-original-file")) {
+            if preferOriginal || ext == "mkv" || (CommandLine.arguments.contains("--ui-smoke") && CommandLine.arguments.contains("--benchmark-original-file")) {
               resolveInput["original"] = "true"
             }
           }

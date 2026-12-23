@@ -464,4 +464,61 @@ for (const ext of ['avi', 'ts', 'flv', 'rmvb', 'wmv', 'webm']) {
 }
 checks.quarkMultiFormatContainerRoutingMatrix = true;
 
+
+// Bilibili manage: watchLaterAdd, watchLaterRemove, favoriteFolders, favoriteDeal
+{
+  const add = invoke('bilibili', 'manage', {operation: 'watchLaterAdd', reference: 'BV1xx411c7mD'}, [
+    {code: 0}
+  ], true);
+  assert.equal(add.result.ok, true);
+  assert.equal(add.requests[0], 'https://api.bilibili.com/x/v2/history/toview/add');
+  assert.equal(add.requestOptions[0].method, 'POST');
+  assert.equal(add.requestOptions[0].authenticated, true);
+  assert.equal(add.requestOptions[0].body.bvid, 'BV1xx411c7mD');
+
+  const del = invoke('bilibili', 'manage', {operation: 'watchLaterRemove', reference: 'BV1xx411c7mD:12345'}, [
+    {code: 0, data: {aid: 987654}},
+    {code: 0}
+  ], true);
+  assert.equal(del.result.ok, true);
+  assert.equal(del.result.removedFromList, true);
+  assert.equal(del.requests[1], 'https://api.bilibili.com/x/v2/history/toview/del');
+  assert.equal(del.requestOptions[1].body.aid, '987654');
+
+  const folders = invoke('bilibili', 'manage', {operation: 'favoriteFolders', reference: 'BV1xx411c7mD'}, [
+    {code: 0, data: {mid: 1001, isLogin: true}},
+    {code: 0, data: {aid: 987654}},
+    {code: 0, data: {list: [{id: 555, title: '默认收藏夹', media_count: 12, fav_state: 1}, {id: 666, title: '动画', media_count: 3, fav_state: 0}]}}
+  ], true);
+  assert.equal(folders.result.folders.length, 2);
+  assert.equal(folders.result.folders[0].contains, true);
+  assert.equal(folders.result.folders[1].contains, false);
+
+  const favDeal = invoke('bilibili', 'manage', {operation: 'favoriteDeal', reference: 'BV1xx411c7mD', folderID: '666', mode: 'add'}, [
+    {code: 0, data: {aid: 987654}},
+    {code: 0}
+  ], true);
+  assert.equal(favDeal.result.ok, true);
+  assert.equal(favDeal.requests[1], 'https://api.bilibili.com/x/v3/fav/resource/deal');
+  assert.equal(favDeal.requestOptions[1].body.rid, '987654');
+  assert.equal(favDeal.requestOptions[1].body.add_media_ids, '666');
+  assert.equal(favDeal.requestOptions[1].body.del_media_ids, '');
+}
+checks.bilibiliManageActions = true;
+
+// Quark manage: delete moves file or folder to recycle bin (action_type: 2)
+{
+  const del = invoke('quark', 'manage', {operation: 'delete', reference: 'fid_abc123'}, [
+    {code: 0, status: 200}
+  ], true);
+  assert.equal(del.result.ok, true);
+  assert.equal(del.result.removedFromList, true);
+  assert.equal(del.requests[0], 'https://drive.quark.cn/1/clouddrive/file/delete?pr=ucpro&fr=pc');
+  assert.equal(del.requestOptions[0].method, 'POST');
+  assert.equal(del.requestOptions[0].authenticated, true);
+  assert.equal(del.requestOptions[0].body.action_type, 2);
+  assert.deepEqual(del.requestOptions[0].body.filelist, ['fid_abc123']);
+}
+checks.quarkManageDelete = true;
+
 console.log(JSON.stringify({checks, passed: true, count: Object.keys(checks).length}, null, 2));

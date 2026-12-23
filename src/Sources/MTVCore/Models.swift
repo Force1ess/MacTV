@@ -98,7 +98,12 @@ public struct PluginManifest: Codable {
         playbackReferer.unicodeScalars.allSatisfy({ $0.value >= 33 && $0.value < 127 })
       else { throw MTVError.message("媒体 Referer 声明无效") }
     }
-    for endpoint in postEndpoints ?? [] { try endpoint.validate(domains: domains) }
+    for endpoint in postEndpoints ?? [] {
+      if endpoint.csrfCookie != nil && authentication == nil {
+        throw MTVError.message("插件 CSRF 凭据声明缺少登录会话配置")
+      }
+      try endpoint.validate(domains: domains, authentication: authentication)
+    }
     if let requestReferer {
       guard let url = URL(string: requestReferer), NetworkPolicy.permits(url, domains: domains),
         url.query == nil, url.fragment == nil
@@ -116,7 +121,7 @@ public struct PluginManifest: Codable {
       throw MTVError.message("插件必须声明精确域名，不允许通配符")
     }
     guard
-      capabilities.allSatisfy({ ["browse", "search", "resolve", "login", "folders", "history", "lookup", "watchlist", "continuation", "launch", "library"].contains($0) })
+      capabilities.allSatisfy({ ["browse", "search", "resolve", "login", "folders", "history", "lookup", "watchlist", "continuation", "launch", "library", "manage"].contains($0) })
     else {
       throw MTVError.message("插件声明了当前接口不支持的能力")
     }

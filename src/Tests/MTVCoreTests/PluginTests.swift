@@ -207,4 +207,60 @@ struct PluginTests {
     bad.playbackPorts = [443, 8082]
     #expect(throws: (any Error).self) { try bad.validate() }
   }
+
+  @Test func postEndpointEnforcesActionScopeFormEncodingAndCSRFValidation() throws {
+    let auth = PluginAuthentication(
+      issuerDomains: ["passport.example.test"],
+      sessionDomains: ["api.example.test"],
+      qrDomains: ["passport.example.test"],
+      cookieNames: ["SESSDATA", "bili_jct"],
+      requiredCookieNames: ["SESSDATA"],
+      challengePaths: ["/qr/start"],
+      credentialPaths: ["/qr/poll"],
+      successCodePath: ["code"],
+      successCode: 0)
+    let manageEndpoint = PluginPOSTEndpoint(
+      host: "api.example.test", path: "/x/v2/history/toview/add",
+      encoding: "form", csrfCookie: "bili_jct", actions: ["manage"])
+    try manageEndpoint.validate(domains: ["api.example.test"], authentication: auth)
+    #expect(manageEndpoint.permits(URL(string: "https://api.example.test/x/v2/history/toview/add")!, action: "manage"))
+    #expect(!manageEndpoint.permits(URL(string: "https://api.example.test/x/v2/history/toview/add")!, action: "browse"))
+    #expect(!manageEndpoint.permits(URL(string: "https://api.example.test/x/v2/history/toview/add")!, action: "resolve"))
+    #expect(!manageEndpoint.permits(URL(string: "https://api.example.test/x/v2/history/toview/add")!, action: nil))
+
+    // Reject undeclared CSRF cookie or invalid encoding
+    #expect(throws: (any Error).self) {
+      try PluginPOSTEndpoint(
+        host: "api.example.test", path: "/x/v2/history/toview/add",
+        encoding: "form", csrfCookie: "undeclared_cookie", actions: ["manage"]
+      ).validate(domains: ["api.example.test"], authentication: auth)
+    }
+    #expect(throws: (any Error).self) {
+      try PluginPOSTEndpoint(
+        host: "api.example.test", path: "/x/v2/history/toview/add",
+        encoding: "multipart"
+      ).validate(domains: ["api.example.test"], authentication: auth)
+    }
+  }
+
+  @Test func sessionCookieValueAndFormURLEncodingStayScoped() throws {
+    let session = PluginSession(
+      pluginID: "mtv.bilibili",
+      domains: ["api.bilibili.com"],
+      cookie: "SESSDATA=secret_sess; bili_jct=csrf_token_123; DedeUserID=42")
+    #expect(session.cookieValue(named: "bili_jct", for: URL(string: "https://api.bilibili.com/x/v2/history/toview/add")!) == "csrf_token_123")
+    #expect(session.cookieValue(named: "bili_jct", for: URL(string: "https://evil.test/x/v2/history/toview/add")!) == nil)
+    #expect(session.cookieValue(named: "missing", for: URL(string: "https://api.bilibili.com/x/v2/history/toview/add")!) == nil)
+
+    let encoded = try #require(PluginNetworkBroker.formURLEncoded(["bvid": "BV1xx411c7mD", "csrf": "a+b/c=d", "type": 2]))
+    #expect(String(data: encoded, encoding: .utf8) == "bvid=BV1xx411c7mD&csrf=a%2Bb%2Fc%3Dd&type=2")
+
+    // PlaybackResumeStore.clear removes saved resume position
+    let store = PlaybackResumeStore.isolated()
+    defer { store.removeTestDomain() }
+    store.save(120, for: "movie-1", source: "local", duration: 3600)
+    #expect(store.position(for: "movie-1", source: "local") == 120)
+    store.clear(for: "movie-1", source: "local")
+    #expect(store.position(for: "movie-1", source: "local") == 0)
+  }
 }

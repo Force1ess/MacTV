@@ -16,7 +16,8 @@
     "resolve",
     "history",
     "watchlist",
-    "library"
+    "library",
+    "manage"
   ],
   "requestReferer": "https://pan.quark.cn/",
   "playbackReferer": "https://pan.quark.cn/",
@@ -29,6 +30,13 @@
     {
       "host": "drive.quark.cn",
       "path": "/1/clouddrive/file/download"
+    },
+    {
+      "host": "drive.quark.cn",
+      "path": "/1/clouddrive/file/delete",
+      "actions": [
+        "manage"
+      ]
     }
   ],
   "playbackDomains": [

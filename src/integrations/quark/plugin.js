@@ -97,6 +97,25 @@ const plugin = {
           'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15'},
         note: '夸克网盘 · ' + candidates[0].quality + 'p'};
     }
+    if (action === 'manage') {
+      if (!host.sessionAvailable) throw Error('请先扫码登录夸克网盘');
+      const ref = input.reference || '';
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(ref)) throw Error('无效的夸克文件编号');
+      if (input.operation === 'delete') {
+        const res = /** @type {{code: number, status: number, message?: string}} */ (
+          host.fetchJSON('https://drive.quark.cn/1/clouddrive/file/delete?pr=ucpro&fr=pc', {
+            authenticated: true,
+            method: 'POST',
+            body: {action_type: 2, filelist: [ref], exclude_fids: []}
+          })
+        );
+        if (res.code !== 0 || res.status !== 200) {
+          throw Error('夸克删除失败：' + (res.message || res.code));
+        }
+        return {ok: true, removedFromList: true, message: '已移入夸克回收站'};
+      }
+      throw Error('不支持的夸克管理操作');
+    }
     if (action !== 'login') throw Error('不支持的夸克操作');
     const query = 'client_id=532&v=1.2&request_id=' + requestID();
     if (input.step === 'start') {

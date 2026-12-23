@@ -103,8 +103,10 @@ private final class BrokerFetcher: NSObject, URLSessionDataDelegate, @unchecked 
     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
     completionHandler(challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust ? .performDefaultHandling : .cancelAuthenticationChallenge, nil)
   }
-  func fetch(_ address: String, authenticated: Bool, method: String = "GET", body: Data? = nil)
-    -> String
+  func fetch(
+    _ address: String, authenticated: Bool, method: String = "GET", body: Data? = nil,
+    contentType: String = "application/json"
+  ) -> String
   {
     guard !cancellation.isCancelled else { return Self.json(["error": "插件请求已取消"]) }
     guard let url = URL(string: address), NetworkPolicy.permits(url, domains: domains) else {
@@ -122,7 +124,7 @@ private final class BrokerFetcher: NSObject, URLSessionDataDelegate, @unchecked 
     allowsRedirects = method == "GET"
     request.httpMethod = method
     request.httpBody = body
-    if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+    if body != nil { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
     if let requestReferer { request.setValue(requestReferer, forHTTPHeaderField: "Referer") }
     request.setValue(requestUserAgent ?? "Mozilla/5.0 MTVPrototype/0.1", forHTTPHeaderField: "User-Agent")
     request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
@@ -273,13 +275,35 @@ public final class PluginNetworkBroker: @unchecked Sendable {
     }
     guard let url = URL(string: address) else { return BrokerFetcher.json(["error": "无效网络地址"]) }
     let method = options["method"] as? String ?? "GET"
+    let authenticated = options["authenticated"] as? Bool == true
+    let credential = credentialSnapshot()
     let requestBody: Data?
+    var requestContentType = "application/json"
     if method == "POST" {
-      guard manifest.postEndpoints?.contains(where: { $0.permits(url) }) == true,
-        let body = options["body"] as? [String: Any], JSONSerialization.isValidJSONObject(body),
-        let data = try? JSONSerialization.data(withJSONObject: body), data.count <= 64_000
+      guard let endpoint = manifest.postEndpoints?.first(where: { $0.permits(url, action: action) }),
+        var body = options["body"] as? [String: Any], JSONSerialization.isValidJSONObject(body)
       else { return BrokerFetcher.json(["error": "此 POST 端点未授权或请求体无效"]) }
-      requestBody = data
+      if let csrfCookie = endpoint.csrfCookie {
+        guard authenticated else {
+          return BrokerFetcher.json(["error": "此操作需要已登录会话"])
+        }
+        guard let csrfValue = credential?.cookieValue(named: csrfCookie, for: url) else {
+          return BrokerFetcher.json(["error": "当前会话缺少安全校验凭据，请重新扫码登录"])
+        }
+        body[endpoint.csrfField ?? "csrf"] = csrfValue
+      }
+      if endpoint.encoding == "form" {
+        guard let data = Self.formURLEncoded(body), data.count <= 64_000 else {
+          return BrokerFetcher.json(["error": "表单请求体无效或超过大小限制"])
+        }
+        requestBody = data
+        requestContentType = "application/x-www-form-urlencoded; charset=utf-8"
+      } else {
+        guard let data = try? JSONSerialization.data(withJSONObject: body), data.count <= 64_000 else {
+          return BrokerFetcher.json(["error": "此 POST 端点未授权或请求体无效"])
+        }
+        requestBody = data
+      }
     } else {
       guard method == "GET", options["body"] == nil else {
         return BrokerFetcher.json(["error": "仅支持声明的 POST 或无请求体的 GET"])
@@ -299,7 +323,6 @@ public final class PluginNetworkBroker: @unchecked Sendable {
     guard !shouldCapture || isCredentialPath else {
       return BrokerFetcher.json(["error": "此地址未声明为会话接收端点"])
     }
-    let credential = credentialSnapshot()
     let fetcher = BrokerFetcher(
       domains: manifest.domains, session: credential,
       capture: action == "login" && isCredentialPath ? sessionCapture : nil,
@@ -308,8 +331,33 @@ public final class PluginNetworkBroker: @unchecked Sendable {
     )
     fetcher.onAuthenticatedResponse = { [weak self] response in self?.refresh(response, expected: credential) }
     return fetcher.fetch(
-      address, authenticated: options["authenticated"] as? Bool == true, method: method,
-      body: requestBody)
+      address, authenticated: authenticated, method: method,
+      body: requestBody, contentType: requestContentType)
+  }
+
+  static func formURLEncoded(_ body: [String: Any]) -> Data? {
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+    var pairs: [String] = []
+    for key in body.keys.sorted() {
+      guard let encodedKey = key.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+      let rawValue: String
+      if let text = body[key] as? String {
+        rawValue = text
+      } else if let number = body[key] as? NSNumber {
+        if CFGetTypeID(number) == CFBooleanGetTypeID() {
+          rawValue = number.boolValue ? "true" : "false"
+        } else if number.doubleValue.isFinite {
+          rawValue = number.stringValue
+        } else {
+          return nil
+        }
+      } else {
+        return nil
+      }
+      guard let encodedValue = rawValue.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+      pairs.append("\(encodedKey)=\(encodedValue)")
+    }
+    return pairs.joined(separator: "&").data(using: .utf8)
   }
 }
 

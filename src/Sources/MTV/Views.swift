@@ -275,9 +275,11 @@ struct RootView: View {
             }.padding(40).frame(width: 520).tvPopupSurface()
           }
         }
+        if model.itemActions.isPresented { ItemActionPanel(controller: model.itemActions) }
         if model.continueWatching.menuID != nil { ContinueWatchingMenu(controller: model.continueWatching) }
         if model.watchlist.menuID != nil { WatchlistMenu(controller: model.watchlist) }
         if model.continueWatching.recoveryPresented { ContinueWatchingRecoveryPanel(controller: model.continueWatching) }
+        if let toast = model.toastMessage { toastOverlay(toast) }
         if let notice = model.notice { noticeOverlay(notice) }
         if model.nativeMedia.isPresented { NativeMediaPanel(controller:model.nativeMedia) }
       }.foregroundStyle(.primary).preferredColorScheme(model.appearance.scheme)
@@ -642,12 +644,21 @@ struct RootView: View {
                 ZStack {
                   if (item.isFolder || (item.isLibraryCollection && singleEpisode == nil)) && item.poster == nil {
                     LinearGradient(
-                      colors: [.cyan.opacity(0.3), .blue.opacity(0.08)], startPoint: .topLeading,
+                      colors: [
+                        Color(red: 0.13, green: 0.16, blue: 0.22),
+                        Color(red: 0.08, green: 0.10, blue: 0.14)
+                      ],
+                      startPoint: .topLeading,
                       endPoint: .bottomTrailing)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                      .strokeBorder(Color.white.opacity(cardSelected ? 0 : 0.09), lineWidth: 1)
+                    Circle()
+                      .fill(Color.white.opacity(cardSelected ? 0.18 : 0.08))
+                      .frame(width: 68, height: 68)
                     Image(systemName: item.isFolder ? "folder.fill" : "tv").font(
-                      .system(size: 42, weight: .light)
+                      .system(size: 30, weight: .medium)
                     )
-                    .foregroundStyle(.cyan.opacity(0.85))
+                    .foregroundStyle(cardSelected ? Color.white : Color(red: 0.62, green: 0.80, blue: 0.98))
                   } else {
                     Artwork(address: singleEpisode?.poster ?? item.poster, placeholder: item.kind == .photo ? "photo" : item.kind == .audio ? "music.note" : "film",
                       videoURL: videoItem.source == "local" && videoItem.localMetadata?.sourceReachable != false ? videoItem.url.flatMap(URL.init(string:)) : nil)
@@ -710,6 +721,30 @@ struct RootView: View {
                   }
                 }.padding(.horizontal, 3).padding(.top, 13).padding(.bottom, 7)
               }.frame(width: cardWidth)
+            }
+            .contextMenu {
+              let quickActions = model.itemActionOptions(for: item)
+              if !quickActions.isEmpty {
+                Button {
+                  model.focus.select(row: row + model.mediaFocusOffset, column: col)
+                  model.presentItemActions(for: item)
+                } label: {
+                  Label(L("管理条目…"), systemImage: "ellipsis.circle")
+                }
+                Divider()
+                ForEach(quickActions) { option in
+                  Button(role: option.isDestructive ? .destructive : nil) {
+                    model.focus.select(row: row + model.mediaFocusOffset, column: col)
+                    if option.isDestructive || option.kind == .bilibiliFavorites {
+                      model.presentItemActions(for: item, triggering: option)
+                    } else {
+                      model.executeItemAction(option, for: item)
+                    }
+                  } label: {
+                    Label(option.title, systemImage: option.symbol)
+                  }
+                }
+              }
             }
           }
           Spacer(minLength: 0)
@@ -775,16 +810,39 @@ struct RootView: View {
       Text(L("索引未保存或无法恢复：") + error).font(.system(size: 15)).foregroundStyle(.orange)
     }
   }
+  func toastOverlay(_ text: String) -> some View {
+    VStack {
+      Spacer()
+      HStack(spacing: 10) {
+        Image(systemName: "checkmark.circle.fill")
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(.white)
+        Text(text)
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(.white)
+      }
+      .padding(.horizontal, 22)
+      .padding(.vertical, 13)
+      .background { Capsule().fill(.black.opacity(0.62)).tvGlass(radius: 999) }
+      .overlay(Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 1))
+      .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+      .padding(.bottom, 42)
+    }
+    .allowsHitTesting(false)
+    .transition(.opacity)
+  }
   func noticeOverlay(_ text: String) -> some View {
     ZStack {
       TVPopupBackdrop()
-      VStack(alignment: .leading, spacing: 30) {
+      VStack(alignment: .leading, spacing: 26) {
         Label(L("提示"), systemImage: "info.circle").font(.title2.bold()).foregroundStyle(accent)
-        Text(text).font(.system(size: 22)).lineSpacing(10).fixedSize(
+        Text(text).font(.system(size: 21)).lineSpacing(8).fixedSize(
           horizontal: false, vertical: true)
-        Button(L("知道了")) { model.notice = nil }.buttonStyle(.borderedProminent).controlSize(
-          .large)
-      }.padding(44).frame(maxWidth: 800).tvPopupSurface(radius: 30)
+        TVButton(selected: true, action: { model.notice = nil }, hover: {}) {
+          Text(L("知道了")).font(.system(size: 18, weight: .semibold))
+            .padding(.horizontal, 34).padding(.vertical, 14)
+        }
+      }.padding(40).frame(maxWidth: 760).tvPopupSurface(radius: 28)
     }
   }
 }
@@ -875,6 +933,7 @@ struct DetailView: View {
         case .metadata: Label(L("匹配信息"), systemImage: "wand.and.stars").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
         case .collection: Label(L("选集"), systemImage: "list.bullet.rectangle").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
         case .watchlist: Label(model.watchlist.contains(item) ? L("已想看") : L("想看"), systemImage: model.watchlist.contains(item) ? "checkmark" : "plus").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
+        case .actions: Label(L("管理"), systemImage: "ellipsis.circle").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
         default: EmptyView()
         }
       }

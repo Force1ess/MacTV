@@ -129,6 +129,19 @@ public struct PluginSession: Codable, Sendable {
   public func cookieHeader(for url: URL) -> String? {
     NetworkPolicy.permits(url, domains: domains) ? cookie : nil
   }
+  public func cookieValue(named name: String, for url: URL) -> String? {
+    guard NetworkPolicy.permits(url, domains: domains) else { return nil }
+    for pair in cookie.split(separator: ";") {
+      let trimmed = pair.trimmingCharacters(in: .whitespaces)
+      guard let separator = trimmed.firstIndex(of: "=") else { continue }
+      let key = String(trimmed[..<separator]).trimmingCharacters(in: .whitespaces)
+      if key == name {
+        let value = String(trimmed[trimmed.index(after: separator)...]).trimmingCharacters(in: .whitespaces)
+        return value.isEmpty ? nil : value
+      }
+    }
+    return nil
+  }
 }
 
 public struct PluginLoginResponse: Decodable {

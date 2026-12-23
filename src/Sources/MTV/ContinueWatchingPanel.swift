@@ -22,19 +22,46 @@ struct SavedContentShelf: View {
           LazyHStack(alignment: .top, spacing: 24) {
             ForEach(Array(values.enumerated()), id: \.element.id) { index, context in
               let progress = shelf == .history ? model.continueWatching.entries.first(where: { $0.id == context.id })?.progress : nil
-              TVButton(selected: model.focus.row == row && model.focus.column == index,
+              let cardSelected = model.focus.row == row && model.focus.column == index
+              TVButton(selected: cardSelected, showsFocusRing: false,
                 action: { open(context.id) }, hover: { model.focus.select(row: row, column: index) }) {
                 VStack(alignment: .leading, spacing: 10) {
                   Artwork(address: model.savedContentPoster(context, capability: shelf.capability)).frame(width: 260, height: 146)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
-                  if let progress, let duration = progress.duration {
-                    ProgressView(value: min(progress.position, duration), total: duration).tint(.white)
-                  }
-                  Text(context.title).font(.system(size: 17, weight: .semibold)).lineLimit(2).frame(height: 44, alignment: .topLeading)
+                    .overlay(alignment: .bottom) {
+                      if let progress, let duration = progress.duration, duration > 0 {
+                        GeometryReader { bar in
+                          ZStack(alignment: .leading) {
+                            Rectangle().fill(.black.opacity(0.45))
+                            Rectangle().fill(.white.opacity(0.92)).frame(width: bar.size.width * min(1, max(0, progress.position / duration)))
+                          }
+                        }.frame(height: 4)
+                      }
+                    }
+                    .overlay(
+                      RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(cardSelected ? 0.94 : 0), lineWidth: 3)
+                    )
+                    .brightness(cardSelected ? 0.05 : 0)
+                    .scaleEffect(cardSelected ? 1.04 : 1)
+                    .shadow(color: .white.opacity(cardSelected ? 0.16 : 0), radius: 12)
+                    .shadow(color: .black.opacity(cardSelected ? 0.5 : 0), radius: 18, y: 8)
+                    .animation(.spring(response: 0.25, dampingFraction: 0.82), value: cardSelected)
+                  Text(context.title).font(.system(size: 16, weight: .semibold)).lineLimit(2).frame(height: 42, alignment: .topLeading)
                   Text(context.sourceTitle + (progress.map { " · " + clock($0.position) } ?? ""))
                     .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
-                }.padding(6).frame(width: 272)
-              }.id(context.id)
+                }.padding(.vertical, 6).frame(width: 268)
+              }
+              .contextMenu {
+                Button { open(context.id) } label: { Label(L("打开"), systemImage: "play.fill") }
+                Button(role: .destructive) {
+                  if shelf == .history { model.continueWatching.menu(context.id) }
+                  else { model.watchlist.menu(context.id) }
+                } label: {
+                  Label(shelf == .history ? L("移出继续观看…") : L("移出待看片单…"), systemImage: "minus.circle")
+                }
+              }
+              .id(context.id)
             }
           }.padding(.vertical, 8).padding(.horizontal, 6)
         }.padding(.horizontal, -6)

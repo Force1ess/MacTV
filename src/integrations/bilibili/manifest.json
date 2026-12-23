@@ -18,7 +18,8 @@
     "history",
     "lookup",
     "watchlist",
-    "continuation"
+    "continuation",
+    "manage"
   ],
   "authentication": {
     "issuerDomains": [
@@ -82,5 +83,34 @@
     443,
     4483,
     8082
+  ],
+  "postEndpoints": [
+    {
+      "host": "api.bilibili.com",
+      "path": "/x/v2/history/toview/add",
+      "encoding": "form",
+      "csrfCookie": "bili_jct",
+      "actions": [
+        "manage"
+      ]
+    },
+    {
+      "host": "api.bilibili.com",
+      "path": "/x/v2/history/toview/del",
+      "encoding": "form",
+      "csrfCookie": "bili_jct",
+      "actions": [
+        "manage"
+      ]
+    },
+    {
+      "host": "api.bilibili.com",
+      "path": "/x/v3/fav/resource/deal",
+      "encoding": "form",
+      "csrfCookie": "bili_jct",
+      "actions": [
+        "manage"
+      ]
+    }
   ]
 }

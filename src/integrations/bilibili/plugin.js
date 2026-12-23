@@ -5,6 +5,92 @@
 /** @type {MTVPlugin} */
 const plugin = {
   handle(action, input) {
+    if (action === 'manage') {
+      if (!host.sessionAvailable) throw Error('请先扫码登录哔哩哔哩');
+      const refMatch = (input.reference || '').match(/^(BV[a-zA-Z0-9]{1,32})(?::([1-9][0-9]{0,15}))?$/);
+      if (!refMatch) throw Error('无效的视频编号');
+      const bvid = refMatch[1];
+      const op = input.operation || '';
+      const loadAid = () => {
+        const view = /** @type {{code: number, data?: {aid?: number}}} */ (
+          host.fetchJSON('https://api.bilibili.com/x/web-interface/view?bvid=' + bvid, {authenticated: true})
+        );
+        const aid = view.data?.aid;
+        if (view.code !== 0 || !Number.isSafeInteger(aid) || !aid || aid < 1) {
+          throw Error('无法读取视频编号信息：' + view.code);
+        }
+        return aid;
+      };
+      if (op === 'watchLaterAdd') {
+        const res = /** @type {{code: number, message?: string}} */ (
+          host.fetchJSON('https://api.bilibili.com/x/v2/history/toview/add', {
+            authenticated: true, method: 'POST', body: {bvid}
+          })
+        );
+        if (res.code === -101) throw Error('登录已失效，请重新扫码登录哔哩哔哩');
+        if (res.code !== 0) throw Error('加入稍后再看失败：' + (res.message || res.code));
+        return {ok: true, removedFromList: false, message: '已加入稍后再看'};
+      }
+      if (op === 'watchLaterRemove') {
+        const aid = loadAid();
+        const res = /** @type {{code: number, message?: string}} */ (
+          host.fetchJSON('https://api.bilibili.com/x/v2/history/toview/del', {
+            authenticated: true, method: 'POST', body: {aid: String(aid)}
+          })
+        );
+        if (res.code === -101) throw Error('登录已失效，请重新扫码登录哔哩哔哩');
+        if (res.code !== 0) throw Error('移出稍后再看失败：' + (res.message || res.code));
+        return {ok: true, removedFromList: true, message: '已从稍后再看移除'};
+      }
+      if (op === 'favoriteFolders') {
+        const nav = /** @type {{code: number, data?: {mid?: number, isLogin?: boolean}}} */ (
+          host.fetchJSON('https://api.bilibili.com/x/web-interface/nav', {authenticated: true})
+        );
+        if (nav.code === -101 || nav.data?.isLogin === false) throw Error('登录已失效，请重新扫码登录哔哩哔哩');
+        const mid = nav.data?.mid;
+        if (nav.code !== 0 || !Number.isSafeInteger(mid) || !mid || mid < 1) throw Error('无法核对收藏夹所属账号');
+        const aid = loadAid();
+        const res = /** @type {{code: number, data?: {list?: {id: number, title: string, media_count?: number, fav_state?: number}[]}}} */ (
+          host.fetchJSON('https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=' + mid + '&rid=' + aid + '&type=2', {authenticated: true})
+        );
+        if (res.code === -101) throw Error('登录已失效，请重新扫码登录哔哩哔哩');
+        if (res.code !== 0 || !res.data) throw Error('收藏夹读取失败：' + res.code);
+        return {
+          folders: (res.data.list || []).filter(f => Number.isSafeInteger(f.id) && f.id > 0).map(f => ({
+            id: String(f.id),
+            title: plainText(f.title || '默认收藏夹'),
+            count: typeof f.media_count === 'number' ? f.media_count : 0,
+            contains: f.fav_state === 1
+          }))
+        };
+      }
+      if (op === 'favoriteDeal') {
+        const folderID = input.folderID || '';
+        const mode = input.mode || '';
+        if (!/^[1-9][0-9]{0,19}$/.test(folderID)) throw Error('无效的收藏夹编号');
+        if (mode !== 'add' && mode !== 'remove') throw Error('无效的收藏操作');
+        const aid = loadAid();
+        const res = /** @type {{code: number, message?: string}} */ (
+          host.fetchJSON('https://api.bilibili.com/x/v3/fav/resource/deal', {
+            authenticated: true, method: 'POST',
+            body: {
+              rid: String(aid),
+              type: '2',
+              add_media_ids: mode === 'add' ? folderID : '',
+              del_media_ids: mode === 'remove' ? folderID : ''
+            }
+          })
+        );
+        if (res.code === -101) throw Error('登录已失效，请重新扫码登录哔哩哔哩');
+        if (res.code !== 0) throw Error((mode === 'add' ? '加入收藏夹失败：' : '移出收藏夹失败：') + (res.message || res.code));
+        return {
+          ok: true,
+          removedFromList: mode === 'remove',
+          message: mode === 'add' ? '已加入收藏夹' : '已移出收藏夹'
+        };
+      }
+      throw Error('不支持的哔哩哔哩管理操作');
+    }
     if (action === 'lookup') {
       const target = lookupTarget(input.reference || '');
       const response = /** @type {{code: number, data?: {title: string, desc?: string, pic: string, owner: {name: string}, pages?: BiliPart[]}}} */
