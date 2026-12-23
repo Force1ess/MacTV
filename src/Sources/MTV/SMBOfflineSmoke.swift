@@ -97,8 +97,8 @@ extension UISmoke {
         checks["smbVirtualArtworkMissNeverUsesNetwork"] = image == nil && requests == 0
       }
       model.navigate(.library)
-      checks["smbOfflineLibraryHasReconnectFocus"] = model.focus.rows[1] == 5
-        && model.smbReconnectColumn == 1 && model.savedSourcesColumn == 2 && model.overviewColumn == 3
+      checks["smbOfflineLibraryHasReconnectFocus"] = model.focus.rows[1] == 4
+        && model.smbReconnectColumn == 1 && model.savedSourcesColumn == 2 && model.libraryBrowseColumn == 3
       await settle()
       capture(window, to: output.appendingPathComponent("33-nas-offline-library.png"))
       model.focus.select(row: 1, column: 1)

@@ -90,7 +90,7 @@ public enum MediaRecognition {
     // or an ordinary numbered show in such a folder, is not enough.
     let explosionGallery = match(#"^(?:Explosions?|爆炸|爆破片段|爆発シーン集)$"#, directory) != nil
       && match(#"^\[[^\]]+\]\[[^\]]+\]\[Explosion\]\[\d{1,3}\]"#, text) != nil
-    return match(#"\[(?:NCOP\d*|NCED\d*|Menu|PV\d*|CM\d*|Tokuten)\]"#, text) != nil
+    return match(#"\[(?:NCOP\d*|NCED\d*|Menu|PV\d*|CM\d*|Tokuten)(?:[ _-][^\]]+)?\]"#, text) != nil
       || match(#"\[\d{1,3}\((?:OAD|OVA|SP)\)\]"#, text) != nil
       || match(#"^(?:SPs?|Extras?|Bonus|NCOP&NCED|特典|花絮)$"#, directory) != nil
       || match(#" - (?:Menu|NCOP\d*|NCED\d*|PV\d*|CM\d*)(?= |\[|$)"#, text) != nil
@@ -159,7 +159,24 @@ public enum MediaRecognition {
       }
     }
     let title = cleanTitle(stripped)
-    return RecognizedFilename(title: title.isEmpty ? text : title)
+    func trailingYear(_ source: String) -> Int? {
+      guard let regex = try? NSRegularExpression(pattern: #"(?<!\d)((?:19|20)\d{2})(?!\d)"#) else { return nil }
+      for m in regex.matches(in: source, range: NSRange(source.startIndex..., in: source)).reversed() {
+        if let r = Range(m.range(at: 1), in: source), let y = Int(source[r]) { return y }
+      }
+      return nil
+    }
+    let parentName = file.deletingLastPathComponent().lastPathComponent
+    if title.range(of: #"^(?:19|20)\d{2}$"#, options: .regularExpression) != nil, let year = Int(title) {
+      let unwrappedParent = parentName.replacingOccurrences(of: #"^[【\[]([^】\]]+)[】\]]"#, with: "$1 ", options: .regularExpression)
+      let folderTitle = cleanTitle(withoutReleaseTags(unwrappedParent))
+      if !folderTitle.isEmpty, folderTitle.range(of: #"^(?:19|20)\d{2}$"#, options: .regularExpression) == nil {
+        return RecognizedFilename(title: folderTitle, year: year)
+      }
+    }
+    let resolvedTitle = title.isEmpty ? text : title
+    let inferredYear = trailingYear(text) ?? trailingYear(parentName)
+    return RecognizedFilename(title: resolvedTitle, year: inferredYear)
   }
   /// Contextual padded episode numbers need both a year-labelled parent and
   /// corroborating adjacent episodes. Standalone movie sequel digits, years,
@@ -205,10 +222,15 @@ public enum MediaRecognition {
   static func seriesTitle(_ name: String, season: Int) -> String {
     let title = displayStem(name).replacingOccurrences(of: #"\]\s+(?=\S)"#, with: " ", options: .regularExpression)
     let seasonMarker = #"(?i)[ ._-]+(?:S0*\#(season)\b|Season[ ._-]*0*\#(season)\b|第[一二三四五六七八九十0-9]+季)"#
-    if let marker = title.range(of: seasonMarker, options: .regularExpression) {
-      return cleanTitle(String(title[..<marker.lowerBound]))
+    var cleaned = title
+    if let marker = cleaned.range(of: seasonMarker, options: .regularExpression) {
+      cleaned = cleanTitle(String(cleaned[..<marker.lowerBound]))
     }
-    return title
+    if let yearTail = cleaned.range(of: #"[ ._\[(]+(?:19|20)\d{2}[\])]*$"#, options: .regularExpression) {
+      let prefix = cleanTitle(String(cleaned[..<yearTail.lowerBound]))
+      if !prefix.isEmpty { cleaned = prefix }
+    }
+    return cleaned
   }
   public static func isSeasonDirectory(_ name: String) -> Bool {
     match(#"^(?:season[ ._-]*\d{1,2}|s\d{1,2}|第\d{1,2}季|specials)$"#, name) != nil

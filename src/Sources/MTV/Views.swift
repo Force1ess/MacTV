@@ -83,39 +83,24 @@ struct TVButton<Content: View>: View {
     let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
     if selected && showsFocusRing {
       if subtleFocus {
-        shape.fill(Color.primary.opacity(contrast == .increased ? 0.32 : 0.18))
-      } else if !reduceTransparency && glassEnabled {
+        shape.fill(Color.primary.opacity(contrast == .increased ? 0.28 : 0.14))
+      } else {
         ZStack {
-          shape
-            .fill(Color.primary.opacity(contrast == .increased ? 0.18 : 0.12))
-            .blur(radius: 10)
-          if #available(macOS 26, *) {
-            shape
-              .fill(
-                LinearGradient(
-                  colors: [
-                    Color.primary.opacity(contrast == .increased ? 0.28 : 0.20),
-                    Color.primary.opacity(contrast == .increased ? 0.16 : 0.10),
-                  ],
-                  startPoint: .top, endPoint: .bottom
-                )
-              )
-              .glassEffect(.regular, in: shape)
-          } else {
-            shape.fill(.ultraThinMaterial)
-            shape.fill(
-              LinearGradient(
-                colors: [
-                  Color.primary.opacity(contrast == .increased ? 0.26 : 0.18),
-                  Color.primary.opacity(contrast == .increased ? 0.14 : 0.08),
-                ],
-                startPoint: .top, endPoint: .bottom
-              )
+          shape.fill(
+            LinearGradient(
+              colors: [
+                Color.primary.opacity(contrast == .increased ? 0.34 : 0.24),
+                Color.primary.opacity(contrast == .increased ? 0.22 : 0.14),
+              ],
+              startPoint: .top, endPoint: .bottom
             )
+          )
+          if !reduceTransparency && glassEnabled {
+            if #available(macOS 26, *) {
+              shape.fill(.clear).glassEffect(.regular, in: shape)
+            }
           }
         }
-      } else {
-        shape.fill(Color.primary.opacity(contrast == .increased ? 0.34 : 0.22))
       }
     } else {
       Color.clear
@@ -130,20 +115,20 @@ struct TVButton<Content: View>: View {
         shape.strokeBorder(
           LinearGradient(
             colors: [
-              Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.85 : 0.26) : 0),
-              Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.78 : 0.10) : 0),
-              Color.primary.opacity(selected && showsFocusRing ? (subtleFocus ? 0.72 : 0.04) : 0),
+              Color.primary.opacity(selected && showsFocusRing ? 0.90 : 0),
+              Color.primary.opacity(selected && showsFocusRing ? 0.52 : 0),
             ],
             startPoint: .top, endPoint: .bottom
           ),
-          lineWidth: subtleFocus ? 2.5 : 1
+          lineWidth: subtleFocus ? 2.5 : 2
         )
       )
-      .brightness(selected && showsFocusRing && subtleFocus ? 0.06 : 0)
-      .scaleEffect(selected && showsFocusRing && subtleFocus && !reduceMotion ? 1.025 : 1)
-      .shadow(color: .black.opacity(selected && showsFocusRing ? 0.22 : 0), radius: 14, y: 5)
+      .brightness(selected && showsFocusRing && subtleFocus ? 0.05 : 0)
+      .scaleEffect(selected && showsFocusRing && !reduceMotion ? (subtleFocus ? 1.03 : 1.025) : 1)
+      .shadow(color: Color.primary.opacity(selected && showsFocusRing ? 0.14 : 0), radius: 12)
+      .shadow(color: .black.opacity(selected && showsFocusRing ? 0.30 : 0), radius: 14, y: 6)
       .animation(
-        reduceMotion ? nil : (subtleFocus ? .timingCurve(0.22, 0.8, 0.25, 1, duration: 0.18) : .spring(response: 0.32, dampingFraction: 0.82)), value: selected
+        reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: selected
       )
       .tvPointerFocus { hover() }
   }
@@ -427,11 +412,11 @@ struct RootView: View {
       }
     return appCard(
       column, title: plugin.title,
-      symbol: presentation?.symbol ?? "puzzlepiece.extension", colors: [tint, .black], pluginID: plugin.id, unavailable: !plugin.isAvailable
+      symbol: presentation?.symbol ?? "puzzlepiece.extension", colors: [tint, .black], brandIcon: BrandIcon.image(for: plugin), unavailable: !plugin.isAvailable
     ) { model.openModule(plugin) }
   }
   func appCard(
-    _ column: Int, title: String, symbol: String, colors: [Color], pluginID: String? = nil, unavailable: Bool = false,
+    _ column: Int, title: String, symbol: String, colors: [Color], brandIcon: NSImage? = nil, unavailable: Bool = false,
     action: @escaping () -> Void
   ) -> some View {
     let selected = model.focus.row == (model.section == .home ? 2 : 1) && model.focus.column == column
@@ -450,17 +435,22 @@ struct RootView: View {
             LinearGradient(
               colors: [.white.opacity(0.15), .clear, .black.opacity(0.2)], startPoint: .top,
               endPoint: .bottom))
-          if let pluginID, let icon = BrandIcon.image(pluginID) {
+          if let icon = brandIcon {
             Image(nsImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: 76, height: 76)
           } else {
             Image(systemName: symbol).font(.system(size: 34, weight: .medium))
           }
         }
         .frame(height: 124)
-        .brightness(selected ? 0.16 : 0)
-        .scaleEffect(selected && !reduceMotion ? 1.035 : 1)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selected)
-        .shadow(color: .black.opacity(selected ? 0.5 : 0), radius: 18, y: 8)
+        .overlay(
+          RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .strokeBorder(Color.white.opacity(selected ? 0.92 : 0), lineWidth: 3)
+        )
+        .brightness(selected ? 0.08 : 0)
+        .scaleEffect(selected && !reduceMotion ? 1.045 : 1)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: selected)
+        .shadow(color: .white.opacity(selected ? 0.20 : 0), radius: 14)
+        .shadow(color: .black.opacity(selected ? 0.55 : 0), radius: 20, y: 8)
         Text(title).font(.system(size: 16, weight: .semibold))
         if unavailable {
           Text(L("开发中")).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -511,7 +501,7 @@ struct RootView: View {
         HStack(spacing: 14) {
           if !model.modulePath.isEmpty {
             Text(model.moduleLocationTitle).font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
-          } else if let id = model.activePlugin?.id, let icon = BrandIcon.image(id) {
+          } else if let plugin = model.activePlugin, let icon = BrandIcon.image(for: plugin) {
             Image(nsImage: icon).resizable().scaledToFit().frame(width: 28, height: 28).clipShape(RoundedRectangle(cornerRadius: 7))
             Text(model.moduleTitle).font(.system(size: 22, weight: .bold))
           }
@@ -588,10 +578,6 @@ struct RootView: View {
               selected: model.focus.row == 1 && model.focus.column == model.savedSourcesColumn,
               action: { model.presentSavedSources() },
               hover: { model.focus.select(row: 1, column: model.savedSourcesColumn) })
-            toolbarChip(L("总览"), symbol: "square.grid.2x2",
-              selected: model.focus.row == 1 && model.focus.column == model.overviewColumn,
-              action: { model.presentLibraryOverview() },
-              hover: { model.focus.select(row: 1, column: model.overviewColumn) })
             toolbarChip(model.libraryBrowseOptions.orderSummary, symbol: "arrow.up.arrow.down",
               selected: model.focus.row == 1 && model.focus.column == model.libraryBrowseColumn,
               action: { model.presentLibraryBrowse() },
@@ -643,10 +629,10 @@ struct RootView: View {
           ForEach(Array(items.enumerated()), id: \.element.id) { col, item in
             let singleEpisode = model.libraryCatalog.singlePlayableEpisode(of: item)
             let videoItem = singleEpisode ?? item
+            let cardSelected = model.focus.row == row + model.mediaFocusOffset && model.focus.column == col
             TVButton(
-              selected: model.focus.row == row + model.mediaFocusOffset
-                && model.focus.column == col,
-              subtleFocus: true,
+              selected: cardSelected,
+              showsFocusRing: false,
               action: { model.activateCard(item) },
               hover: {
                 model.focus.select(row: row + model.mediaFocusOffset, column: col)
@@ -702,6 +688,15 @@ struct RootView: View {
                       }.frame(height: 4)
                     }
                   }
+                  .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                      .strokeBorder(Color.white.opacity(cardSelected ? 0.94 : 0), lineWidth: 3)
+                  )
+                  .brightness(cardSelected ? 0.05 : 0)
+                  .scaleEffect(cardSelected && !reduceMotion ? 1.045 : 1)
+                  .shadow(color: .white.opacity(cardSelected ? 0.18 : 0), radius: 14)
+                  .shadow(color: .black.opacity(cardSelected ? 0.55 : 0), radius: 22, y: 10)
+                  .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: cardSelected)
                 VStack(alignment: .leading, spacing: 7) {
                   Text(item.title).font(.system(size: 16, weight: .semibold))
                     .lineLimit(2, reservesSpace: true)

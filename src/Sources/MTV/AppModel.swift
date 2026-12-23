@@ -134,8 +134,7 @@ struct LibraryScanObservation: Codable {
   var hasLibrarySource: Bool { !mediaRoot.isEmpty || currentSMBProfile != nil }
   var smbReconnectColumn: Int { libraryPath.isEmpty ? 1 : 3 }
   var savedSourcesColumn: Int { needsSMBReconnect ? 2 : 1 }
-  var overviewColumn: Int { 2 + (needsSMBReconnect ? 1 : 0) }
-  var libraryBrowseColumn: Int { overviewColumn + 1 }
+  var libraryBrowseColumn: Int { savedSourcesColumn + 1 }
   var mediaSourceDisplay: String {
     if let profile = currentSMBProfile { return profile.address }
     return currentSMBBoundary == nil ? (mediaRoot.isEmpty ? "尚未选择影片目录" : mediaRoot) : currentSMBAddress
@@ -1335,7 +1334,7 @@ struct LibraryScanObservation: Codable {
       if !watchlist.entries.isEmpty { rows.append(watchlist.entries.count) }
       rows.append(contentsOf: mediaRows.map(\.count))
       focus.rows = rows
-    case .library: focus.rows = [5, (libraryPath.isEmpty ? 4 : 3) + (needsSMBReconnect ? 1 : 0)] + mediaRows.map(\.count)
+    case .library: focus.rows = [5, 3 + (needsSMBReconnect ? 1 : 0)] + mediaRows.map(\.count)
     case .bilibili:
       var rows: [Int] = [5]
       let actionColumns: Int = (activePlugin?.manifest.authentication == nil ? 1 : 2) + (moduleSupportsLookup ? 1 : 0)
@@ -2879,7 +2878,6 @@ struct LibraryScanObservation: Codable {
     if hasBilibiliTabs, row == bilibiliChannelRow { selectBilibiliChannel(at: col); return }
     if row == (section == .bilibili ? moduleToolbarRow : 1) {
       if section == .bilibili, moduleSupportsLookup, col == moduleLookupColumn { showModuleLookup(); return }
-      if section == .library, libraryPath.isEmpty, col == overviewColumn { presentLibraryOverview(); return }
       if section == .library, libraryPath.isEmpty, col == savedSourcesColumn { presentSavedSources(); return }
       if section == .library, libraryPath.isEmpty, col == libraryBrowseColumn { presentLibraryBrowse(); return }
       if section == .library && needsSMBReconnect && col == smbReconnectColumn { reconnectSMB(); return }

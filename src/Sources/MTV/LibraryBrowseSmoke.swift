@@ -35,8 +35,8 @@ extension UISmoke {
       for name in ["Demo.S01E01.Zeta", "Demo.S01E02.Alpha"] { try FileManager.default.copyItem(at: fixture, to: season.appendingPathComponent(name + ".mp4")) }
       model.useLocalRoot(root); await wait { !model.libraryRefreshing }; await model.waitForSourceSave()
       model.navigate(.library); model.applyLibraryBrowse(LibraryBrowseOptions())
-      checks["browseRootStartsWithAllThreeCards"] = model.filtered.count == 3 && model.focus.rows[1] == 4
-      model.focus.select(row: 1, column: model.overviewColumn)
+      checks["browseRootStartsWithAllThreeCards"] = model.filtered.count == 3 && model.focus.rows[1] == 3
+      model.focus.select(row: 1, column: model.savedSourcesColumn)
       model.handle(.right); model.handle(.select)
       checks["browseRemoteToolbarEntryIsReachable"] = model.libraryBrowser.isPresented && model.focus.column == model.libraryBrowseColumn
       model.handle(.right); model.handle(.select)

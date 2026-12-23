@@ -52,7 +52,7 @@ extension UISmoke {
       model.useLocalRoot(a)
       await wait { !model.libraryRefreshing }
       await model.waitForSourceSave()
-      model.navigate(.library); model.focus.select(row: 1, column: model.overviewColumn); model.handle(.select)
+      model.navigate(.library); model.presentLibraryOverview()
       model.handle(.select)
       await settle()
       checks["overviewReturnDuringLoadingCancelsPresentation"] = !model.libraryOverview.isPresented

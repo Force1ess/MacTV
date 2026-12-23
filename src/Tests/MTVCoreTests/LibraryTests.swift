@@ -158,4 +158,17 @@ struct LibraryLinkedMetadataTests {
     let outside = LibraryLinkedMetadata.apply(try LibraryScanner.scanResult(root: disk), companions: [old], root: links)
     #expect(outside.items[0].title != "Episode from NFO")
   }
+  @Test func recognizesYearAfterReleaseTagsYearOnlyFilenameNCEDExtraAndTrailingSeriesYear() {
+    let ran = MediaRecognition.filename(URL(fileURLWithPath: "/Volumes/nas_0/[乱][1985][日语中字][4K蓝光原盘REMUX][66G]/乱 2160p remux (1985).mkv"))
+    #expect(ran.title == "乱" && ran.year == 1985)
+
+    let yearOnly = MediaRecognition.filename(URL(fileURLWithPath: "/Volumes/nas_0/【哖】4K HDR 60帧 [15.5G]/2026.2160p.WEB-DL.H265.HDR.60fps.DTS5.1.mkv"))
+    #expect(yearOnly.title == "哖" && yearOnly.year == 2026)
+
+    let nced = URL(fileURLWithPath: "/Volumes/nas_0/CLANNAD/[MAI] Clannad After Story [NCED_Ep25][Ma10p_2160p][x265_flac5.1].mkv")
+    #expect(MediaRecognition.isExtra(nced))
+
+    let series = MediaRecognition.seriesTitle("大宅门 The Grand Mansion Gate 2001", season: 1)
+    #expect(series == "大宅门 The Grand Mansion Gate")
+  }
 }
