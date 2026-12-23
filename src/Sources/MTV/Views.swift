@@ -1084,20 +1084,22 @@ struct PlayerScreen: View {
 
         VStack(spacing: 10) {
           PlayerTimeline(model: model).id(model.playingItem?.id)
-          HStack(spacing: 10) {
+          HStack(spacing: 14) {
             HStack(spacing: 6) {
               ForEach(model.playerControlIndices.filter { [10, 0, 1, 2, 7].contains($0) }, id: \.self) { index in
                 transportControl(index)
               }
             }
-            Spacer(minLength: 16)
+            Capsule()
+              .fill(.white.opacity(0.18))
+              .frame(width: 1, height: 22)
             HStack(spacing: 8) {
               ForEach(model.playerControlIndices.filter { ![10, 0, 1, 2, 7].contains($0) }, id: \.self) { index in
                 utilityControl(index)
               }
             }
           }
-          .padding(.horizontal, 4)
+          .frame(maxWidth: .infinity, alignment: .center)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .tvGlass(radius: 24)
