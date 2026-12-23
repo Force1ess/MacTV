@@ -13,6 +13,10 @@ import SwiftUI
   @Published var qrImage: NSImage?
   @Published var selectedButton = 1
   @Published private(set) var savedSessions: Set<String> = []
+  func markDocumentationPreviewSignedIn(_ ids: [String]) {
+    guard DocumentationPreview.isActive else { return }
+    savedSessions.formUnion(ids)
+  }
   @Published private(set) var accountErrors: [String: String] = [:]
   @Published private(set) var chromeImportDiagnostic: [String: Any] = [:]
   private var chromeImportAllowsInteraction = false

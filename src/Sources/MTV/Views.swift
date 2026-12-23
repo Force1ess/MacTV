@@ -157,6 +157,7 @@ struct RootView: View {
                 }
               }.padding(.horizontal, 64).padding(.bottom, 70).id("top")
             }
+            .focusEffectDisabled()
             .overlayPreferenceValue(MediaTitleAnchorKey.self) { anchors in
               MediaFocusObserver(model: model, anchors: anchors).allowsHitTesting(false)
             }

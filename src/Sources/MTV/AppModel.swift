@@ -386,6 +386,7 @@ struct LibraryScanObservation: Codable {
   var playbackInterruptionTitle: String { playbackInterruptionIsFailure ? "暂时无法播放" : "正在等待媒体" }
   var playbackRetryItem: MediaItem?
   @Published var documentationPlayerBackdrop: String? = nil
+  @Published var documentationHeroItem: MediaItem? = nil
   func presentDocumentationModule(_ plugin: PluginRecord, items: [MediaItem], channel: BilibiliChannel = .home, navColumn: Int) {
     section = .bilibili
     activePlugin = plugin
@@ -634,7 +635,7 @@ struct LibraryScanObservation: Codable {
       let index = (focus.row - homeMediaOffset) * 6 + focus.column
       if index < visibleItems.count { return visibleItems[index] }
     }
-    return libraryCatalog.root.first
+    return documentationHeroItem ?? libraryCatalog.root.first
   }
 
   init() {
@@ -1689,6 +1690,10 @@ struct LibraryScanObservation: Codable {
   }
   func loadModule(action: String = "browse", input: [String: String] = [:], append: Bool = false) {
     guard let plugin = activePlugin else { return }
+    if DocumentationPreview.isActive {
+      DocumentationPreview.applyInteractiveModule(plugin, to: self)
+      return
+    }
     var input = input
     if plugin.id == "mtv.bilibili", action == "browse" { input["channel"] = bilibiliChannel.rawValue }
     if let reference = modulePath.last?.reference { input["folder"] = reference }

@@ -1,0 +1,310 @@
+{
+  "schema": 1,
+  "heroSlug": "cyberpunk-edgerunners",
+  "player": {
+    "titleZh": "乱",
+    "titleEn": "Ran",
+    "overviewZh": "1985 · 4K REMUX · 原画",
+    "overviewEn": "1985 · 4K REMUX · Original",
+    "subtitleZh": "在这乱世之中，唯有群山与风声从未改变。",
+    "subtitleEn": "In this chaotic world, only the mountains and wind remain unchanged.",
+    "artwork": "backdrops/ran.jpg",
+    "position": 3142,
+    "duration": 9736,
+    "volume": 1.4
+  },
+  "library": [
+    {
+      "slug": "cyberpunk-edgerunners",
+      "isSeries": true,
+      "titleZh": "赛博朋克：边缘行者",
+      "titleEn": "Cyberpunk: Edgerunners",
+      "year": 2022,
+      "overviewZh": "《赛博朋克：边缘行者》是以游戏《赛博朋克2077》世界观为背景的独立动画，每一季聚焦夜之城中不同人物的故事。第一季讲述街头少年大卫在失去母亲后成为雇佣兵“边缘行者”，与露西等伙伴在义体改造和残酷的企业斗争中燃烧生命的传奇。第二季围绕落魄的前传奇微克·金斯利与被复仇驱使的流浪者D展开，两人的道路与足以撼动企业秘密的阴谋相互交错。",
+      "overviewEn": "In a dystopia riddled with corruption and cybernetic implants, a talented but reckless street kid strives to become a mercenary outlaw — an edgerunner.",
+      "season": 2,
+      "episodes": 10,
+      "progress": 0.62,
+      "watchedDaysAgo": 0.1,
+      "addedDaysAgo": 1,
+      "poster": "posters/cyberpunk-edgerunners.jpg",
+      "backdrop": "backdrops/cyberpunk-edgerunners.jpg"
+    },
+    {
+      "slug": "xmen-dofp",
+      "isSeries": false,
+      "titleZh": "X战警：逆转未来",
+      "titleEn": "X-Men: Days of Future Past",
+      "year": 2014,
+      "overviewZh": "变种人族群遭到了前所未有的毁灭性打击，而这一切的根源是“魔形女”瑞雯（詹妮弗·劳伦斯 Jennifer Lawrence 饰）在1973年刺杀了玻利瓦尔·特拉斯克（彼特·丁拉基 Peter Dinklage 饰）。在得知“小淘气”（艾利奥特·佩吉 Elliot Page 饰）利用穿越时空的能力帮助“闪烁”（范冰冰 饰）等战友逃脱巨型机器人“哨兵”的追杀后，X教授（帕特里克·斯图尔特 Patrick Stewart 饰）和万磁王（伊恩·麦克莱恩 Ian McKellen 饰）达成认同，决定让金刚狼（休·杰克曼 Hugh Jackman 饰）穿越回1973年，找到年轻的X教授（詹姆斯·麦卡沃伊 James McAvoy 饰）和年轻的万磁王（迈克尔·法斯宾德 Michael Fassbender 饰）并说服他们一起阻止魔形女的行动。于是，金刚狼踏上了回到过去的旅程，但是命运会不会发生逆转，任何人都无从知晓……",
+      "overviewEn": "The ultimate X-Men ensemble fights a war for the survival of the species across two time periods as they join forces with their younger selves in an epic battle that must change the past – to save our future.",
+      "season": null,
+      "episodes": null,
+      "progress": 0.38,
+      "watchedDaysAgo": 0.8,
+      "addedDaysAgo": 2,
+      "poster": "posters/xmen-dofp.jpg",
+      "backdrop": "backdrops/xmen-dofp.jpg"
+    },
+    {
+      "slug": "pride-and-prejudice",
+      "isSeries": false,
+      "titleZh": "傲慢与偏见",
+      "titleEn": "Pride & Prejudice",
+      "year": 2005,
+      "overviewZh": "根据简·奥斯汀同名小说改编。伊丽莎白·班纳特(凯拉·奈特丽 饰)出身于小地主家庭，有四个姐妹，母亲班纳特太太整天操心着为女儿物色称心如意的丈夫。新来的邻居宾格来先生和他的朋友达西（马修·麦克菲迪恩 饰）打破了她们一家人单调的乡村生活。宾格来和伊丽莎白的姐姐简·班纳特互生情愫；达西对善良聪明的伊丽莎白产生了好感，而伊丽莎白却对达西不可一世的傲慢心存偏见，不接受他的感情。然而，世事难料，宾格来和简·班纳特因为误会，关系危在旦夕；达西的种种作为，展示了性格中和伊丽莎白相同的善良一面，逐渐赢得了伊丽莎白的好感。两对有情人能否终成眷属？班纳特姐妹们能否得到自己想要的生活？\r 简·奥斯汀笔下十九世纪初英国乡村生活和社会风貌，重新展现在大银幕上。",
+      "overviewEn": "A story of love and life among the landed English gentry during the Georgian era. Mr. Bennet is a gentleman living in Hertfordshire with his overbearing wife and five daughters, but if he dies their house will be inherited by a distant cousin whom they have never met, so the family's future happiness and security is dependent on the daughters making good marriages.",
+      "season": null,
+      "episodes": null,
+      "progress": 0.0,
+      "watchedDaysAgo": null,
+      "addedDaysAgo": 3,
+      "poster": "posters/pride-and-prejudice.jpg",
+      "backdrop": "backdrops/pride-and-prejudice.jpg"
+    },
+    {
+      "slug": "ran",
+      "isSeries": false,
+      "titleZh": "乱",
+      "titleEn": "Ran",
+      "year": 1985,
+      "overviewZh": "电影大师黑泽明将莎士比亚的《李尔王》重构为一部以十六世纪日本为背景的史诗巨作。这部气势恢宏的晚年杰作，以磅礴的叙事透视战争的虚妄，刻画了一个家族在背叛、贪婪与权力欲望重压之下逐渐崩毁的悲剧图景。[标准收藏]",
+      "overviewEn": "Shakespeare's King Lear is reimagined as a singular historical epic set in sixteenth-century Japan where an aging warlord divides his kingdom between his three sons.",
+      "season": null,
+      "episodes": null,
+      "progress": 0.52,
+      "watchedDaysAgo": 1.6,
+      "addedDaysAgo": 4,
+      "poster": "posters/ran.jpg",
+      "backdrop": "backdrops/ran.jpg"
+    },
+    {
+      "slug": "one-hundred-years",
+      "isSeries": true,
+      "titleZh": "百年孤独",
+      "titleEn": "One Hundred Years of Solitude",
+      "year": 2024,
+      "overviewZh": "在神秘的小镇马孔多，布恩迪亚家族的七代人应对爱、遗忘以及无法逃避的过去和命运。",
+      "overviewEn": "In the mythical town Macondo, seven generations of the Buendía family navigate love, oblivion and the inescapability of their past — and their fate.",
+      "season": 1,
+      "episodes": 8,
+      "progress": 0.78,
+      "watchedDaysAgo": 2.4,
+      "addedDaysAgo": 5,
+      "poster": "posters/one-hundred-years.jpg",
+      "backdrop": "backdrops/one-hundred-years.jpg"
+    },
+    {
+      "slug": "three-kingdoms",
+      "isSeries": true,
+      "titleZh": "三国演义",
+      "titleEn": "Romance of the Three Kingdoms",
+      "year": 1994,
+      "overviewZh": "该剧演述的是三国时代的故事，是魏、蜀、吴的兴亡史，共分为《群雄逐鹿》（1—23集）、《赤壁鏖战》（24—47集）、《三足鼎立》（48—64集）、《南征北战》（65—77集）、《三分归一》（78—84集）五大部分。着重表现的是乱世中多个政治集团间错综复杂、紧张尖锐的斗争；这种斗争发展成为连接不断的对政治权力的争夺和军事冲突，造就了从东汉末年到西晋初年将近一个世纪中的风云变幻。",
+      "overviewEn": "Adapted from the classical 14th century novel of the same title by Luo Guanzhong, Romance of the Three Kingdoms is part historical, part legend, and part mythical – romanticises and dramatises the lives of feudal lords and their retainers, who tried to replace the dwindling Han dynasty or restore it. The focus is mainly on the three power blocs that emerged from the remnants of the Han dynasty, and would eventually form the three states of Cao Wei, Shu Han, and Eastern Wu.",
+      "season": 1,
+      "episodes": 84,
+      "progress": 0.24,
+      "watchedDaysAgo": 3.5,
+      "addedDaysAgo": 6,
+      "poster": "posters/three-kingdoms.jpg",
+      "backdrop": null
+    },
+    {
+      "slug": "xmen-first-class",
+      "isSeries": false,
+      "titleZh": "X战警：第一战",
+      "titleEn": "X-Men: First Class",
+      "year": 2011,
+      "overviewZh": "年轻的X教授查尔斯（詹姆斯·麦卡沃伊 James McAvoy 饰）和万磁王埃里克（迈克尔·法斯宾德 Michael Fassbender 饰）是一对志向相投的好朋友。他们最早发现了自己的超能力，并与其他几个变种人一起在CIA工作。引发埃里克超能力的纳粹战争犯肖（凯文·贝肯 Kevin Bacon 饰）一直试图挑起核战争，而想方设法挑起美苏两国的矛盾。埃里克和查尔斯一直与肖手下的变种人战斗，努力阻止肖的阴谋。肖怂恿苏联引发古巴导弹危机，查尔斯和埃里克获知消息后，在海湾与肖手下的变种人拉开了对决的一战。最终，肖被查尔斯和埃里克合力消灭。可是，在这个过程中，埃里克逐渐被肖的政治观点影响，与查尔斯产生裂痕。通过海湾的这一战，埃里克和查尔斯最终决裂，一方是支持人类与变种人和平共存的X教授；另一方坚持通过消灭人类换来变种人兴起的观点，自称万磁王……",
+      "overviewEn": "Before Charles Xavier and Erik Lensherr took the names Professor X and Magneto, they were two young men discovering their powers for the first time. Before they were arch-enemies, they were closest of friends, working together with other mutants (some familiar, some new), to stop the greatest threat the world has ever known.",
+      "season": null,
+      "episodes": null,
+      "progress": 0.0,
+      "watchedDaysAgo": null,
+      "addedDaysAgo": 7,
+      "poster": "posters/xmen-first-class.jpg",
+      "backdrop": null
+    },
+    {
+      "slug": "girls-last-tour",
+      "isSeries": true,
+      "titleZh": "少女终末旅行",
+      "titleEn": "Girls' Last Tour",
+      "year": 2017,
+      "overviewZh": "距离极尽繁荣与荣华的人类文明迎来末日，已经经过了漫长的岁月。人类几乎死绝，就连生物都消失的迎来末日的世界。复杂建造的都市化作宛如迷宫的废墟，无从整备的机械也渐渐停止了动作。是何时结束的呢，是从何时开始结束的呢，就连这种想法也不复存在的终末世界中，有两位少女漫无目的地持续着旅行。千户与尤莉，今天也乘着爱车Kettenkrad，在废墟当中彷徨。\n\n在终末世界中温暖地求生的反乌托邦幻想剧，就此开幕。",
+      "overviewEn": "Civilization is dead, but Chito and Yuuri are still alive. So they hop aboard their beloved Kettenkrad motorbike and aimlessly wander the ruins of the world they once knew. Day after hopeless day, they look for their next meal and fuel for their ride. But as long as the two are together, even an existence as bleak as theirs has a ray or two of sunshine in it, whether they're sucking down their fill of soup or hunting for machine parts to tinker with. For two girls in a world full of nothing, the experiences and feelings the two share give them something to live for.",
+      "season": 1,
+      "episodes": 12,
+      "progress": 0.0,
+      "watchedDaysAgo": null,
+      "addedDaysAgo": 8,
+      "poster": "posters/girls-last-tour.jpg",
+      "backdrop": null
+    },
+    {
+      "slug": "madoka-magica",
+      "isSeries": true,
+      "titleZh": "魔法少女小圆",
+      "titleEn": "Puella Magi Madoka Magica",
+      "year": 2011,
+      "overviewZh": "平凡的中学生鹿目圆有一个美满的家庭，在生活中她是个性格温顺又有爱心的好孩子。转学生晓美焰的出现打破了小圆平静的生活，这个性格酷酷又体弱多病的黑长直少女似乎对小圆有着什么难言之隐。命运中的相遇出现了，小圆在路边救下了一只浑身是伤的奇怪动物 ，没想到这只动物居然会说人类的语言。它告诉小圆它的名字叫丘比，并且提出了一个特殊的要求，它希望小圆能够和它签订契约成为魔法少女。魔法少女是这个世界中一种特殊的存在，她们肩负着和魔女战斗的使命，作为报酬，丘比可以实现她们任意的一个愿望。经过一系列事件后，小圆最终决定成为一名魔法少女。",
+      "overviewEn": "She has a loving family and best friends, laughs and cries from time to time... Madoka Kaname, an eighth grader of Mitakihara middle school, is one of those who lives such a life. One day, she had a very magical encounter. She doesn't know if it happened by chance or by fate yet. This is a fateful encounter that can change her destiny. This is a beginning of the new story of the magical witch girls.",
+      "season": 1,
+      "episodes": 12,
+      "progress": 0.0,
+      "watchedDaysAgo": null,
+      "addedDaysAgo": 9,
+      "poster": "posters/madoka-magica.jpg",
+      "backdrop": null
+    },
+    {
+      "slug": "jojo",
+      "isSeries": true,
+      "titleZh": "JOJO的奇妙冒险",
+      "titleEn": "JoJo's Bizarre Adventure",
+      "year": 2012,
+      "overviewZh": "乔斯达家族的数代人都有一个相同的绰号“JOJO”，他们在不同的时代与各种拥有超自然力量的反派战斗不休。",
+      "overviewEn": "Follow the intergenerational feud between the Joestar Family and various forces of evil, the most prominent of which is Dio Brando and his followers.",
+      "season": 1,
+      "episodes": 26,
+      "progress": 0.0,
+      "watchedDaysAgo": null,
+      "addedDaysAgo": 10,
+      "poster": "posters/jojo.jpg",
+      "backdrop": null
+    },
+    {
+      "slug": "grand-mansion-gate",
+      "isSeries": true,
+      "titleZh": "大宅门",
+      "titleEn": "The Grand Mansion Gate",
+      "year": 2001,
+      "overviewZh": "1880年（清光绪六年），医药世家白府与官宦世家詹府，由于詹府的大格格一对私生子女的纠纷而结下深仇。正值宫中死了一位女嫔妃，乃詹家的二格格，詹府王爷乘机将白府大爷白颖园牵连在内，打入死囚牢。虽用掉包计将其救出，也只能隐姓埋名远走他乡。那对私生子女的生父武贝勒，怕受连累弃大格格而去。而白府亦被宫中矛盾所累当了替死羊。百年老号《百草厅》老药铺被查封，全府陷入绝境。老太爷白萌堂悲愤交加，与世长辞，全府重担落在了二儿媳白文氏一人身上，三爷白颖宇乃一纨绔子弟，百般要挟终使三个房头分了家。白文氏于内外交困中运筹帷幄，费劲心机终将老号盘回。白府复兴，白文氏一举成为白府的权威、当家人；然而她却管教不了自己的儿子白景琦。这个从降生之时便不会哭的人，从小顽劣不可救药，后终于被文武双全的老师季宗布所降伏，长大成人充满了愤世嫉俗的反叛精神，竟与仇家詹府的私生女黄春私定终身。",
+      "overviewEn": "This Chinese period drama series follows the fortunes of a prominent merchant family engaged in Traditional Chinese Medicine during the waning years of the Ching dynasty. The affairs of this family of doctors/pharmacists (which in those days were one and the same) are intimately linked with social upheavals of the time such as the encroachment of Christian missionaries and foreign imperialism as well as conflicts that inevitably emerge in a large upper class family. Comparable in scope and production value to such recent titles as \"Downton Abbey\", the lives and character of both masters and servants intertwine in plot lines that spans more than a generation.",
+      "season": 1,
+      "episodes": 40,
+      "progress": 0.0,
+      "watchedDaysAgo": null,
+      "addedDaysAgo": 11,
+      "poster": "posters/grand-mansion-gate.jpg",
+      "backdrop": null
+    },
+    {
+      "slug": "new-police-story",
+      "isSeries": false,
+      "titleZh": "新警察故事",
+      "titleEn": "New Police Story",
+      "year": 2004,
+      "overviewZh": "陈国荣（成龙饰）的所在那一组警察是警队精英，破案无数。阿祖（吴彦祖饰）是总警师的儿子，却勾结了几个高官子弟挑战警方。他们到银行抢劫，警钟敲响警察赶到时，就把阿荣及队员带进了一个早已设计好的空旷仓库里。警员都陷进了匪徒早已设计好的游戏程序里，残忍的被杀害，连阿荣女朋友可颐（杨采妮饰）的弟弟也被无法幸免。阿荣就此被停职，出于内疚也跟可颐分手了。终日喝得烂醉的阿荣在酒吧遇到了阿锋（谢霆锋饰），阿锋为了使阿荣振作起来，决定假扮警察告诉阿荣自己是上司派来要求得到阿荣协助翻案的新警员。阿荣又遇到那群狠狠打击他的罪犯，与他们斗志斗勇，在警花莎莎（蔡卓妍饰）的协助下知道匪徒当年的事件被编成了一部游戏，同时也知道了当年为何情报被泄漏的原因。",
+      "overviewEn": "Sent into a drunken tailspin when his entire unit is killed by a gang of thrill-seeking punks, disgraced Hong Kong police inspector Wing needs help from his new rookie partner, with a troubled past of his own, to climb out of the bottle and track down the gang and its ruthless leader.",
+      "season": null,
+      "episodes": null,
+      "progress": 0.0,
+      "watchedDaysAgo": null,
+      "addedDaysAgo": 12,
+      "poster": "posters/new-police-story.jpg",
+      "backdrop": null
+    }
+  ],
+  "bilibili": [
+    {
+      "id": "bili-1",
+      "title": "【独家】《三体短篇集：平行之境》第1集 一天【12月国创】",
+      "subtitle": "哔哩哔哩国创 · 29:52",
+      "artwork": "bilibili/bili-1.jpg"
+    },
+    {
+      "id": "bili-2",
+      "title": "离开中国100年，他们过得好吗？",
+      "subtitle": "极速拍档 · 46:53",
+      "artwork": "bilibili/bili-2.jpg"
+    },
+    {
+      "id": "bili-3",
+      "title": "为什么水渍干了总会留个圈？水：我画地为牢啊毕导",
+      "subtitle": "毕的二阶导 · 03:47",
+      "artwork": "bilibili/bili-3.jpg"
+    },
+    {
+      "id": "bili-4",
+      "title": "微光原创寓言·古埃及系列｜替法老疼的人",
+      "subtitle": "微光丨Glimmer · 02:32",
+      "artwork": "bilibili/bili-4.jpg"
+    },
+    {
+      "id": "bili-5",
+      "title": "《万家一巷》第二回｜狮子坐头排",
+      "subtitle": "令狐本狐ovo · 06:06",
+      "artwork": "bilibili/bili-5.jpg"
+    },
+    {
+      "id": "bili-6",
+      "title": "“如果你厌倦引力想要去飞行”｜让风告诉你",
+      "subtitle": "Yoursaigc · 01:23",
+      "artwork": "bilibili/bili-6.jpg"
+    },
+    {
+      "id": "bili-7",
+      "title": "“突然意识到，这段旋律已经十岁了”在MC中极致还原《Closer》！",
+      "subtitle": "Vince丷 · 04:19",
+      "artwork": "bilibili/bili-7.jpg"
+    },
+    {
+      "id": "bili-8",
+      "title": "森空岛：我们找了65位画师给阿米娅庆生",
+      "subtitle": "群星计划STARITOR · 04:20",
+      "artwork": "bilibili/bili-8.jpg"
+    }
+  ],
+  "quark": {
+    "folders": [
+      {
+        "id": "folder-1",
+        "titleZh": "4K 蓝光电影",
+        "titleEn": "4K Blu-ray Movies"
+      },
+      {
+        "id": "folder-2",
+        "titleZh": "热门剧集",
+        "titleEn": "TV Series"
+      },
+      {
+        "id": "folder-3",
+        "titleZh": "经典动画",
+        "titleEn": "Anime Collection"
+      },
+      {
+        "id": "folder-4",
+        "titleZh": "高清纪录片",
+        "titleEn": "HDR Documentaries"
+      }
+    ],
+    "videos": [
+      {
+        "id": "video-1",
+        "title": "赛博朋克.边缘行者.S02E01.4K.HDR.mkv",
+        "subtitle": "4.8 GB",
+        "artwork": "backdrops/cyberpunk-edgerunners.jpg"
+      },
+      {
+        "id": "video-2",
+        "title": "X战警.逆转未来.2014.2160p.HDR.Remux.mkv",
+        "subtitle": "18.6 GB",
+        "artwork": "backdrops/xmen-dofp.jpg"
+      },
+      {
+        "id": "video-3",
+        "title": "傲慢与偏见.2005.1080p.BluRay.Remux.mkv",
+        "subtitle": "34.1 GB",
+        "artwork": "backdrops/pride-and-prejudice.jpg"
+      },
+      {
+        "id": "video-4",
+        "title": "乱.1985.2160p.4K.REMUX.mkv",
+        "subtitle": "66.2 GB",
+        "artwork": "backdrops/ran.jpg"
+      }
+    ]
+  }
+}

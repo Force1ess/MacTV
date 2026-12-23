@@ -59,6 +59,9 @@ cp config/PluginHost-Info.plist "$helper/Contents/Info.plist"
 codesign --force --sign "$signing_identity" --identifier local.mtv.plugin-host --entitlements config/PluginHost.entitlements "$helper"
 codesign --verify --strict "$helper"
 rsync -a src/integrations/ "$app/Contents/Resources/plugins/"
+if [[ -f "$PWD/docs/showcase/manifest.json" ]]; then
+  ditto "$PWD/docs/showcase" "$app/Contents/Resources/showcase"
+fi
 
 for required in lib/librime.1.17.0.dylib share/luna_pinyin.dict.yaml share/essay.txt share/opencc/t2s.json SOURCE.txt licenses/librime-BSD; do
   [[ -f "$PWD/vendor/RimeEngine/$required" ]] || { echo "Missing input engine resource: $required (run tools/build/setup-rime-engine.sh)" >&2; exit 1; }
