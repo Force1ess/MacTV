@@ -37,7 +37,7 @@ npm --prefix tools run test:integrations
 
 echo "==> [3/5] Swift tests ($MODE)"
 if [[ "$MODE" == "quick" ]]; then
-  bash tools/check/test.sh --filter "PluginTests|PluginRequestHeadersTests|QuarkSessionRefreshTests|MediaSessionApprovalStoreTests|NativeMediaSessionTests|LibraryBrowseTests|PlaybackVolumeTests"
+  bash tools/check/test.sh --filter "PluginTests|PluginRequestHeadersTests|QuarkSessionRefreshTests|MediaSessionApprovalStoreTests|NativeMediaSessionTests|LibraryBrowseTests|PlaybackVolumeTests|FragmentedMediaIndexTests|HLSPlaylistRewriterTests|RemotePlaybackTests"
 else
   bash tools/check/test.sh --no-parallel
 fi

@@ -421,4 +421,47 @@ assert.equal(quarkAviHLS.result.url, 'https://video-h-fkad-zb.drive.quark.cn/108
 assert.equal(quarkAviHLS.requests.length, 1);
 checks.quarkNonNativeContainersKeepTranscodedHLSInsteadOfRawDownload = true;
 
+for (const [label, w, h, qn] of [['1080x1920', 1080, 1920, 80], ['2160x3840', 2160, 3840, 120]]) {
+  const vertical = invoke('bilibili', 'resolve', {reference: 'BVvert' + qn, quality: 'auto'}, [
+    {code: 0, data: {cid: 300 + qn, pages: [{cid: 300 + qn, page: 1, part: 'P1'}]}},
+    {code: 0, data: {quality: qn, dash: {
+      video: [{id: qn, codecid: 7, width: w, height: h, bandwidth: 3200000,
+        baseUrl: 'https://xy123.mcdn.bilivideo.cn:8082/v1/resource/' + label + '.m4s'}],
+      audio: [{id: 30280, codecs: 'mp4a.40.2', bandwidth: 128000,
+        baseUrl: 'https://node1.edge.mountaintoys.cn:4483/upgcxcode/audio.m4s'}]
+    }}}
+  ], true);
+  assert.equal(vertical.result.height, h, label + ' portrait height preserved');
+  assert.equal(vertical.result.transport, 'indexed-fmp4');
+  assert.ok(vertical.result.url.includes(':8082/'));
+  assert.ok(vertical.result.audioURL.includes(':4483/'));
+}
+checks.bilibiliVerticalVideosResolveAtPortraitDimensions = true;
+
+for (const ext of ['mp4', 'm4v', 'mov']) {
+  const prog = invoke('quark', 'resolve', {reference: 'f_' + ext, container: ext}, [
+    {code: 0, status: 200, data: {video_list: [
+      {resolution: 'high', accessable: true, video_info: {url: 'https://video-play-m3-zb.drive.quark.cn/720.mp4', height: 720, success: true}}
+    ]}}
+  ], true);
+  assert.equal(prog.result.url, 'https://video-play-m3-zb.drive.quark.cn/720.mp4');
+  const hlsFallback = invoke('quark', 'resolve', {reference: 'fh_' + ext, container: ext}, [
+    {code: 0, status: 200, data: {video_list: [
+      {resolution: 'super', accessable: true, video_info: {url: 'https://video-h-fkad-zb.drive.quark.cn/1080.m3u8', height: 1080, success: true}}
+    ]}},
+    {code: 0, status: 200, data: [{fid: 'fh_' + ext, download_url: 'https://dl-pc-zb.pds.quark.cn/direct.' + ext}]}
+  ], true);
+  assert.equal(hlsFallback.result.url, 'https://dl-pc-zb.pds.quark.cn/direct.' + ext);
+}
+for (const ext of ['avi', 'ts', 'flv', 'rmvb', 'wmv', 'webm']) {
+  const nonNative = invoke('quark', 'resolve', {reference: 'fn_' + ext, container: ext}, [
+    {code: 0, status: 200, data: {video_list: [
+      {resolution: 'super', accessable: true, video_info: {url: 'https://video-h-fkad-zb.drive.quark.cn/1080.m3u8', height: 1080, success: true}}
+    ]}}
+  ], true);
+  assert.equal(nonNative.result.url, 'https://video-h-fkad-zb.drive.quark.cn/1080.m3u8', ext + ' must stay on HLS transcode');
+  assert.equal(nonNative.requests.length, 1, ext + ' must not call raw file/download');
+}
+checks.quarkMultiFormatContainerRoutingMatrix = true;
+
 console.log(JSON.stringify({checks, passed: true, count: Object.keys(checks).length}, null, 2));
