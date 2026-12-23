@@ -3017,7 +3017,15 @@ struct LibraryScanObservation: Codable {
         }
         do {
           var resolveInput = ["reference": item.reference ?? item.id]
-          if plugin.id == "mtv.quark", item.title.lowercased().hasSuffix(".mkv") || (CommandLine.arguments.contains("--ui-smoke") && CommandLine.arguments.contains("--benchmark-original-file")) { resolveInput["original"] = "true" }
+          if plugin.id == "mtv.quark" {
+            let ext = URL(fileURLWithPath: item.title).pathExtension.lowercased()
+            if !ext.isEmpty, ext.count <= 8, ext.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) {
+              resolveInput["container"] = ext
+            }
+            if ext == "mkv" || (CommandLine.arguments.contains("--ui-smoke") && CommandLine.arguments.contains("--benchmark-original-file")) {
+              resolveInput["original"] = "true"
+            }
+          }
           if plugin.id == "mtv.bilibili" { resolveInput["quality"] = bilibiliQualityPreference }
           if CommandLine.arguments.contains("--ui-smoke"), let option = CommandLine.arguments.firstIndex(of: "--test-resolve-transport"),
             option + 1 < CommandLine.arguments.count {
@@ -3048,14 +3056,15 @@ struct LibraryScanObservation: Codable {
             resolvedItem.reference = value.currentReference; resolvedItem.collectionReference = value.collectionReference
           } else { continuation = nil }
           guard stream.transport == nil || ["indexed-fmp4", "original-matroska"].contains(stream.transport!) else { throw MTVError.message("模块返回了不支持的播放传输") }
+          let playbackPorts = plugin.manifest.allowedPlaybackPorts
           guard let url = URL(string: stream.url),
-            NetworkPolicy.permitsPlayback(url, domains: plugin.manifest.playbackDomains ?? [])
+            NetworkPolicy.permitsPlayback(url, domains: plugin.manifest.playbackDomains ?? [], allowedPorts: playbackPorts)
           else { throw MTVError.message("播放地址不在插件声明的播放域名范围") }
           if let expiry = stream.expiresAt, expiry <= Date().timeIntervalSince1970 {
             throw MTVError.message("插件返回的播放地址已过期")
           }
           var request = try RemotePlaybackRequest(url: url, domains: plugin.manifest.playbackDomains ?? [],
-            headers: stream.headers ?? [:], referer: plugin.manifest.playbackReferer)
+            headers: stream.headers ?? [:], referer: plugin.manifest.playbackReferer, allowedPorts: playbackPorts)
           // This development option is off by default. The diagnostic-only
           // approval does not itself enable production media authentication.
           if plugin.id == "mtv.quark", let mediaHost = url.host, FirstPartyMediaScope.isQuarkPlaybackHost(mediaHost) {
@@ -3076,7 +3085,7 @@ struct LibraryScanObservation: Codable {
           if let value = stream.audioURL {
             guard let audioURL = URL(string: value) else { throw MTVError.message("音频片源地址无效") }
             audio = try RemotePlaybackRequest(url: audioURL, domains: plugin.manifest.playbackDomains ?? [],
-              headers: stream.headers ?? [:], referer: plugin.manifest.playbackReferer)
+              headers: stream.headers ?? [:], referer: plugin.manifest.playbackReferer, allowedPorts: playbackPorts)
           }
           guard stream.transport != "indexed-fmp4" || audio != nil else { throw MTVError.message("索引播放必须提供独立音频地址") }
           if CommandLine.arguments.contains("--ui-smoke") {

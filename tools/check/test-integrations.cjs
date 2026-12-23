@@ -389,4 +389,36 @@ for (const name of ['bilibili', 'quark', 'music']) {
 }
 checks.bundledIntegrationManifestsDeclareValidRequestRefererDomains = true;
 
+const biliHighPorts = invoke('bilibili', 'resolve', {reference: 'BVports'}, [
+  {code: 0, data: {cid: 202, pages: [{cid: 202, page: 1, part: 'P1'}]}},
+  {code: 0, data: {quality: 80, dash: {
+    video: [{id: 80, codecid: 7, height: 1920, bandwidth: 2000000,
+      baseUrl: 'https://xy123.mcdn.bilivideo.cn:8082/v1/resource/vertical.m4s',
+      backupUrl: ['https://evil.mcdn.bilivideo.cn:8443/blocked.m4s']}],
+    audio: [{id: 30280, codecs: 'mp4a.40.2', bandwidth: 128000,
+      baseUrl: 'https://node1.edge.mountaintoys.cn:4483/upgcxcode/audio.m4s'}]
+  }}}
+]);
+assert.equal(biliHighPorts.result.url, 'https://xy123.mcdn.bilivideo.cn:8082/v1/resource/vertical.m4s');
+assert.equal(biliHighPorts.result.audioURL, 'https://node1.edge.mountaintoys.cn:4483/upgcxcode/audio.m4s');
+assert.throws(() => invoke('bilibili', 'resolve', {reference: 'BVbadport'}, [
+  {code: 0, data: {cid: 203, pages: [{cid: 203, page: 1, part: 'P1'}]}},
+  {code: 0, data: {quality: 80, dash: {
+    video: [{id: 80, codecid: 7, height: 1080, bandwidth: 2000000,
+      baseUrl: 'https://xy123.mcdn.bilivideo.cn:8443/blocked.m4s'}],
+    audio: [{id: 30280, codecs: 'mp4a.40.2', bandwidth: 128000,
+      baseUrl: 'https://upos-sz-mirrorcos.bilivideo.com/audio.m4s'}]
+  }}}
+]));
+checks.bilibiliSupportsDeclaredCDNHighPortsAndRejectsUndeclaredPorts = true;
+
+const quarkAviHLS = invoke('quark', 'resolve', {reference: 'avi123', container: 'avi'}, [
+  {code: 0, status: 200, data: {video_list: [
+    {resolution: 'super', accessable: true, video_info: {url: 'https://video-h-fkad-zb.drive.quark.cn/1080.m3u8', height: 1080, success: true}}
+  ]}}
+], true);
+assert.equal(quarkAviHLS.result.url, 'https://video-h-fkad-zb.drive.quark.cn/1080.m3u8');
+assert.equal(quarkAviHLS.requests.length, 1);
+checks.quarkNonNativeContainersKeepTranscodedHLSInsteadOfRawDownload = true;
+
 console.log(JSON.stringify({checks, passed: true, count: Object.keys(checks).length}, null, 2));

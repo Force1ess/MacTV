@@ -4,6 +4,7 @@ public struct RemotePlaybackRequest: Sendable, CustomStringConvertible, CustomDe
   public let url: URL
   public let headers: [String: String]
   public let domains: [String]
+  public let allowedPorts: Set<Int>
   private let fixtureOrigin: URL?
   private var nativeMediaSession: PluginSession? = nil
   private var approvedMediaHost: String? = nil
@@ -41,11 +42,11 @@ public struct RemotePlaybackRequest: Sendable, CustomStringConvertible, CustomDe
     if let nativeMediaSession { request.setValue(nativeMediaSession.cookie, forHTTPHeaderField: "Cookie") }
     return request
   }
-  public init(url: URL, domains: [String], headers: [String: String], referer: String?) throws {
-    guard url.fragment == nil, NetworkPolicy.permitsPlayback(url, domains: domains) else {
+  public init(url: URL, domains: [String], headers: [String: String], referer: String?, allowedPorts: Set<Int> = [443]) throws {
+    guard url.fragment == nil, NetworkPolicy.permitsPlayback(url, domains: domains, allowedPorts: allowedPorts) else {
       throw MTVError.message("播放地址不在模块声明的 HTTPS 域名范围")
     }
-    self.url = url; self.domains = domains; fixtureOrigin = nil
+    self.url = url; self.domains = domains; self.allowedPorts = allowedPorts; fixtureOrigin = nil
     self.headers = try Self.checkedHeaders(headers, referer: referer)
   }
   private init(fixture: URL, headers: [String: String], referer: String?) throws {
@@ -53,7 +54,7 @@ public struct RemotePlaybackRequest: Sendable, CustomStringConvertible, CustomDe
       fixture.host == "127.0.0.1", let port = fixture.port, (1024...65535).contains(port),
       fixture.user == nil, fixture.password == nil, fixture.fragment == nil,
       fixture.path.hasPrefix("/mtv-fixture/") else { throw MTVError.message("只允许显式界面测试的回环片源") }
-    url = fixture; domains = []; fixtureOrigin = fixture
+    url = fixture; domains = []; allowedPorts = [443]; fixtureOrigin = fixture
     self.headers = try Self.checkedHeaders(headers, referer: referer)
   }
   public static func testingLoopback(url: URL, headers: [String: String], referer: String?) throws -> Self {
@@ -71,7 +72,7 @@ public struct RemotePlaybackRequest: Sendable, CustomStringConvertible, CustomDe
         && candidate.port == fixtureOrigin.port && candidate.user == nil && candidate.password == nil
         && candidate.path.hasPrefix("/mtv-fixture/")
     }
-    return NetworkPolicy.permitsPlayback(candidate, domains: domains)
+    return NetworkPolicy.permitsPlayback(candidate, domains: domains, allowedPorts: nativeMediaSession != nil ? [443] : allowedPorts)
   }
   private static func checkedHeaders(_ headers: [String: String], referer: String?) throws -> [String: String] {
     guard headers.count <= 2 else { throw MTVError.message("播放请求头超出允许范围") }

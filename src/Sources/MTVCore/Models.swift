@@ -53,7 +53,12 @@ public struct PluginManifest: Codable {
   public var domains: [String]
   public var capabilities: [String]
   public var playbackDomains: [String]?
+  public var playbackPorts: [Int]? = nil
   public var artworkDomains: [String]?
+  public var allowedPlaybackPorts: Set<Int> {
+    guard let ports = playbackPorts, !ports.isEmpty else { return [443] }
+    return Set(ports)
+  }
   public var presentation: PluginPresentation?
   public var authentication: PluginAuthentication?
   public var postEndpoints: [PluginPOSTEndpoint]?
@@ -77,6 +82,13 @@ public struct PluginManifest: Codable {
       guard (1...512).contains(requestUserAgent.utf8.count),
         requestUserAgent.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value < 127 })
       else { throw MTVError.message("插件 User-Agent 声明无效") }
+    }
+    if let playbackPorts {
+      guard !playbackPorts.isEmpty, playbackPorts.count <= 8,
+        Set(playbackPorts).count == playbackPorts.count,
+        !(playbackDomains ?? []).isEmpty,
+        playbackPorts.allSatisfy({ $0 == 443 || (1024...65535).contains($0) })
+      else { throw MTVError.message("媒体播放端口声明无效") }
     }
     guard id != "local" else { throw MTVError.message("local 是本地影片库的内部标识，插件不能使用") }
     if let playbackReferer {
@@ -172,9 +184,10 @@ public enum NetworkPolicy {
     url.scheme == "https" && url.user == nil && url.password == nil
       && (url.port == nil || url.port == 443) && domains.contains(url.host?.lowercased() ?? "")
   }
-  public static func permitsPlayback(_ url: URL, domains: [String]) -> Bool {
+  public static func permitsPlayback(_ url: URL, domains: [String], allowedPorts: Set<Int> = [443]) -> Bool {
+    let port = url.port ?? 443
     guard url.scheme == "https", url.user == nil, url.password == nil,
-      url.port == nil || url.port == 443, let host = url.host?.lowercased()
+      allowedPorts.contains(port), let host = url.host?.lowercased()
     else { return false }
     return domains.contains { host == $0 || host.hasSuffix("." + $0) }
   }

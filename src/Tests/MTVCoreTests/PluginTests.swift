@@ -179,5 +179,32 @@ struct PluginTests {
     let ids = Set(catalog.plugins.map(\.id))
     #expect(ids.contains("mtv.bilibili"))
     #expect(ids.contains("mtv.quark"))
+    let bili = try #require(catalog.plugins.first { $0.id == "mtv.bilibili" })
+    #expect(bili.manifest.allowedPlaybackPorts == Set([443, 4483, 8082]))
+  }
+  @Test func playbackPortsValidationAndBoundary() throws {
+    let mcdn = URL(string: "https://xy123.mcdn.bilivideo.cn:8082/v1/resource/test.m4s")!
+    let pcdn = URL(string: "https://node.edge.mountaintoys.cn:4483/upgcxcode/test.m4s")!
+    let undeclared = URL(string: "https://xy123.mcdn.bilivideo.cn:8443/v1/resource/test.m4s")!
+    let domains = ["bilivideo.cn", "edge.mountaintoys.cn"]
+    #expect(!NetworkPolicy.permitsPlayback(mcdn, domains: domains))
+    #expect(NetworkPolicy.permitsPlayback(mcdn, domains: domains, allowedPorts: [443, 4483, 8082]))
+    #expect(NetworkPolicy.permitsPlayback(pcdn, domains: domains, allowedPorts: [443, 4483, 8082]))
+    #expect(!NetworkPolicy.permitsPlayback(undeclared, domains: domains, allowedPorts: [443, 4483, 8082]))
+    let req = try RemotePlaybackRequest(
+      url: mcdn, domains: domains,
+      headers: ["Referer": "https://www.bilibili.com/", "User-Agent": "MTV test"],
+      referer: "https://www.bilibili.com/", allowedPorts: [443, 4483, 8082])
+    #expect(req.permits(pcdn))
+    #expect(!req.permits(undeclared))
+    var bad = try JSONDecoder().decode(PluginManifest.self, from: manifest("test.ports"))
+    bad.playbackDomains = ["bilivideo.cn"]
+    bad.playbackPorts = [80]
+    #expect(throws: (any Error).self) { try bad.validate() }
+    bad.playbackPorts = [443, 443]
+    #expect(throws: (any Error).self) { try bad.validate() }
+    bad.playbackDomains = nil
+    bad.playbackPorts = [443, 8082]
+    #expect(throws: (any Error).self) { try bad.validate() }
   }
 }

@@ -83,10 +83,14 @@ const plugin = {
             'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15'},
           note: '夸克网盘 · ' + progressive[0].quality + 'p'};
       }
-      let fallbackDownloadURL = null;
-      try { fallbackDownloadURL = fetchDownloadURL(); } catch (_) { fallbackDownloadURL = null; }
-      if (fallbackDownloadURL) {
-        return {url: fallbackDownloadURL, quality: candidates[0].quality, headers: desktopHeaders, note: '夸克网盘 · 原画'};
+      const container = (input.container || '').toLowerCase();
+      const avNativeContainer = !container || container === 'mp4' || container === 'm4v' || container === 'mov';
+      if (avNativeContainer) {
+        let fallbackDownloadURL = null;
+        try { fallbackDownloadURL = fetchDownloadURL(); } catch (_) { fallbackDownloadURL = null; }
+        if (fallbackDownloadURL) {
+          return {url: fallbackDownloadURL, quality: candidates[0].quality, headers: desktopHeaders, note: '夸克网盘 · 原画'};
+        }
       }
       return {url: candidates[0].url, quality: candidates[0].quality,
         headers: {'Referer': 'https://pan.quark.cn/',

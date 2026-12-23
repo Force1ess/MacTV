@@ -77,5 +77,10 @@
     "zh-Hans": "哔哩哔哩"
   },
   "requestReferer": "https://www.bilibili.com/",
-  "requestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  "requestUserAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "playbackPorts": [
+    443,
+    4483,
+    8082
+  ]
 }

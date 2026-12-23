@@ -66,7 +66,7 @@ def pick_bili_url(track)
   candidates.each do |raw|
     next unless raw.is_a?(String) && !raw.empty?
     url = raw.sub(/\Ahttp:/, 'https:')
-    m = url.match(%r{\Ahttps://((?:[a-zA-Z0-9-]+\.)*(?:bilivideo\.com|bilivideo\.cn|akamaized\.net|edge\.mountaintoys\.cn))(?::443)?/})
+    m = url.match(%r{\Ahttps://((?:[a-zA-Z0-9-]+\.)*(?:bilivideo\.com|bilivideo\.cn|akamaized\.net|edge\.mountaintoys\.cn))(?::(?:443|4483|8082))?/})
     next unless m
     host = m[1].downcase
     rank = host.include?('mirrorhw') ? 3 : (host.include?('.mcdn.') || host.end_with?('edge.mountaintoys.cn')) ? 2 : 1

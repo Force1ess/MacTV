@@ -296,7 +296,7 @@ function mediaURL(track) {
   for (const candidate of candidates) {
     if (typeof candidate !== 'string') continue;
     const url = candidate.replace(/^http:/, 'https:');
-    const match = url.match(/^https:\/\/((?:[a-zA-Z0-9-]+\.)*(?:bilivideo\.com|bilivideo\.cn|akamaized\.net|edge\.mountaintoys\.cn))(?::443)?\//);
+    const match = url.match(/^https:\/\/((?:[a-zA-Z0-9-]+\.)*(?:bilivideo\.com|bilivideo\.cn|akamaized\.net|edge\.mountaintoys\.cn))(?::(?:443|4483|8082))?\//);
     if (!match) continue;
     const host = match[1].toLowerCase();
     const rank = host.includes('mirrorhw') ? 3 : (host.includes('.mcdn.') || host.endsWith('edge.mountaintoys.cn')) ? 2 : 1;
