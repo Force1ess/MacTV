@@ -1082,35 +1082,47 @@ struct PlayerScreen: View {
         }
         .padding(.horizontal, 6)
 
-        VStack(spacing: 10) {
+        VStack(spacing: 14) {
           PlayerTimeline(model: model).id(model.playingItem?.id)
-          HStack(spacing: 14) {
-            HStack(spacing: 6) {
-              ForEach(model.playerControlIndices.filter { [10, 0, 1, 2, 7].contains($0) }, id: \.self) { index in
-                transportControl(index)
-              }
+          HStack(spacing: 4) {
+            ForEach(model.playerControlIndices.filter { [10, 0, 1, 2, 7].contains($0) }, id: \.self) { index in
+              transportControl(index)
             }
             Capsule()
-              .fill(.white.opacity(0.18))
-              .frame(width: 1, height: 22)
-            HStack(spacing: 8) {
-              ForEach(model.playerControlIndices.filter { ![10, 0, 1, 2, 7].contains($0) }, id: \.self) { index in
-                utilityControl(index)
-              }
+              .fill(.white.opacity(0.16))
+              .frame(width: 1, height: 18)
+              .padding(.horizontal, 6)
+            ForEach(model.playerControlIndices.filter { ![10, 0, 1, 2, 7].contains($0) }, id: \.self) { index in
+              utilityControl(index)
             }
+          }
+          .padding(.horizontal, 7)
+          .padding(.vertical, 6)
+          .background {
+            Capsule()
+              .fill(Color.black.opacity(0.34))
+              .tvGlass(radius: 999)
+              .overlay(
+                Capsule().strokeBorder(
+                  LinearGradient(
+                    colors: [.white.opacity(0.20), .white.opacity(0.06), .white.opacity(0.02)],
+                    startPoint: .top, endPoint: .bottom
+                  ),
+                  lineWidth: 0.75
+                )
+              )
+              .shadow(color: .black.opacity(0.32), radius: 22, y: 8)
           }
           .frame(maxWidth: .infinity, alignment: .center)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .tvGlass(radius: 24)
       }
-      .padding(.horizontal, 36).padding(.bottom, 22).padding(.top, 56)
+      .padding(.horizontal, 40).padding(.bottom, 26).padding(.top, 64)
       .background(
         LinearGradient(
           stops: [
             .init(color: .clear, location: 0),
-            .init(color: .black.opacity(0.18), location: 0.42),
-            .init(color: .black.opacity(0.62), location: 1),
+            .init(color: .black.opacity(0.20), location: 0.44),
+            .init(color: .black.opacity(0.66), location: 1),
           ],
           startPoint: .top, endPoint: .bottom
         )
@@ -1143,10 +1155,11 @@ struct PlayerScreen: View {
               .tvGlass(radius: 999)
               .overlay(
                 Capsule().strokeBorder(
-                  LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom),
+                  LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom),
                   lineWidth: 0.75
                 )
               )
+              .shadow(color: .black.opacity(0.26), radius: 16, y: 6)
           }
         }
         if let seekText = model.playerSeekHUD, !model.playerControlsVisible {
@@ -1160,15 +1173,16 @@ struct PlayerScreen: View {
                 .tvGlass(radius: 999)
                 .overlay(
                   Capsule().strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom),
+                    LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom),
                     lineWidth: 0.75
                   )
                 )
+                .shadow(color: .black.opacity(0.26), radius: 16, y: 6)
             }
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-      .padding(.top, 26).padding(.trailing, 36)
+      .padding(.top, 26).padding(.trailing, 40)
       .allowsHitTesting(false)
       if let message = model.playbackInterruption {
         TVPopupBackdrop()
@@ -1194,50 +1208,6 @@ struct PlayerScreen: View {
       if case .active = phase, TVPointerFocus.acceptsHover { model.showPlayerControls() }
     }
   }
-  @ViewBuilder private func playerPillBackground(selected: Bool, restingChip: Bool) -> some View {
-    if selected {
-      ZStack {
-        // Feathered ambient glow for smooth optical transition
-        Capsule()
-          .fill(Color.white.opacity(0.20))
-          .blur(radius: 12)
-        if #available(macOS 26, *) {
-          Capsule()
-            .fill(
-              LinearGradient(
-                colors: [.white.opacity(0.30), .white.opacity(0.16)],
-                startPoint: .top, endPoint: .bottom
-              )
-            )
-            .glassEffect(.regular, in: Capsule())
-        } else {
-          Capsule().fill(.ultraThinMaterial)
-          Capsule().fill(
-            LinearGradient(
-              colors: [.white.opacity(0.28), .white.opacity(0.14)],
-              startPoint: .top, endPoint: .bottom
-            )
-          )
-        }
-      }
-      .overlay(
-        Capsule().strokeBorder(
-          LinearGradient(
-            colors: [.white.opacity(0.38), .white.opacity(0.12), .clear],
-            startPoint: .top, endPoint: .bottom
-          ),
-          lineWidth: 0.75
-        )
-      )
-      .shadow(color: .black.opacity(0.24), radius: 12, y: 4)
-    } else if restingChip {
-      Capsule()
-        .fill(Color.white.opacity(0.08))
-        .overlay(
-          Capsule().strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
-        )
-    }
-  }
   private func transportControl(_ index: Int) -> some View {
     let enabled = index == 7 ? model.canStepVideo(1) : index == 10 ? model.canStepVideo(-1) : true
     let selected = !model.playerTimelineFocused && model.playerButton == index
@@ -1246,20 +1216,21 @@ struct PlayerScreen: View {
       model.cancelPlayerScrub(); model.playerButton = index; model.playerCommand(index)
     } label: {
       Image(systemName: isPlayPause && model.paused ? "play.fill" : symbols[index])
-        .font(.system(size: isPlayPause ? 24 : (index == 0 || index == 2 ? 20 : 17), weight: .semibold))
-        .foregroundStyle(.white.opacity(selected ? 1 : 0.88))
-        .frame(width: isPlayPause ? 74 : 48, height: 46)
-        .background(playerPillBackground(selected: selected, restingChip: false))
+        .font(.system(size: isPlayPause ? 21 : (index == 0 || index == 2 ? 18 : 15), weight: .semibold))
+        .foregroundStyle(selected ? Color.black.opacity(0.92) : Color.white.opacity(0.86))
+        .frame(width: isPlayPause ? 60 : 44, height: 40)
+        .background(selected ? Color.white.opacity(0.95) : Color.clear, in: Capsule())
+        .shadow(color: .black.opacity(selected ? 0.22 : 0), radius: 10, y: 3)
         .contentShape(Capsule())
     }
     .buttonStyle(.plain).focusable(false)
     .accessibilityLabel(labels[index])
-    .scaleEffect(selected && !reduceMotion ? 1.06 : 1)
-    .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: selected)
+    .scaleEffect(selected && !reduceMotion ? 1.04 : 1)
+    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: selected)
     .tvPointerFocus {
       model.cancelPlayerScrub(); model.playerButton = index; model.showPlayerControls()
     }
-    .disabled(!enabled).opacity(enabled ? 1 : 0.34)
+    .disabled(!enabled).opacity(enabled ? 1 : 0.30)
   }
   private func utilityControl(_ index: Int) -> some View {
     let selected = !model.playerTimelineFocused && model.playerButton == index
@@ -1267,26 +1238,27 @@ struct PlayerScreen: View {
     return Button {
       model.cancelPlayerScrub(); model.playerButton = index; model.playerCommand(index)
     } label: {
-      HStack(spacing: 6) {
+      HStack(spacing: 5) {
         if index != 8 {
           Image(systemName: symbols[index])
-            .font(.system(size: 14, weight: .semibold))
+            .font(.system(size: 13, weight: .semibold))
         }
         Text(text)
           .font(.system(size: 14, weight: .semibold))
           .monospacedDigit()
           .lineLimit(1)
       }
-      .foregroundStyle(.white.opacity(selected ? 1 : 0.86))
-      .padding(.horizontal, 15)
+      .foregroundStyle(selected ? Color.black.opacity(0.92) : Color.white.opacity(0.86))
+      .padding(.horizontal, 14)
       .frame(height: 40)
-      .background(playerPillBackground(selected: selected, restingChip: true))
+      .background(selected ? Color.white.opacity(0.95) : Color.clear, in: Capsule())
+      .shadow(color: .black.opacity(selected ? 0.22 : 0), radius: 10, y: 3)
       .contentShape(Capsule())
     }
     .buttonStyle(.plain).focusable(false)
     .accessibilityLabel(labels[index])
-    .scaleEffect(selected && !reduceMotion ? 1.05 : 1)
-    .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: selected)
+    .scaleEffect(selected && !reduceMotion ? 1.04 : 1)
+    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: selected)
     .tvPointerFocus {
       model.cancelPlayerScrub(); model.playerButton = index; model.showPlayerControls()
     }
