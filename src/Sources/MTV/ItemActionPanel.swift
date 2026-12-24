@@ -21,6 +21,7 @@ struct ItemActionOption: Identifiable, Hashable {
     case bilibiliWatchLaterAdd
     case bilibiliWatchLaterRemove
     case bilibiliFavorites
+    case quarkTogglePin
     case quarkDelete
     case localTrash
     case launchRetroArchGame

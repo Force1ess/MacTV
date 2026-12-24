@@ -242,6 +242,7 @@ struct TVFolderGlyph: View {
 struct TVFolderTile: View {
   let title: String
   let selected: Bool
+  var pinned: Bool = false
 
   var body: some View {
     HStack(spacing: 16) {
@@ -252,6 +253,11 @@ struct TVFolderTile: View {
         .lineLimit(2)
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
+      if pinned {
+        Image(systemName: "pin.fill")
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(Color(red: 0.48, green: 0.72, blue: 0.98).opacity(selected ? 0.95 : 0.75))
+      }
       Image(systemName: "chevron.right")
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(.white.opacity(selected ? 0.72 : 0.26))
@@ -470,6 +476,7 @@ struct RootView: View {
         if model.automaticMetadata.isPresented {
           AutomaticMetadataPanel(controller: model.automaticMetadata)
         }
+        if model.phoneCompanion.isPanelPresented { PhoneCompanionPanel(model: model, service: model.phoneCompanion) }
         if model.keyboardVisible { KeyboardScreen(model: model) }
         if model.accountSettingsVisible && !model.login.isPresented { TVAccounts(model: model) }
         if model.login.isPresented { LoginPanel(controller: model.login) }
@@ -897,7 +904,7 @@ struct RootView: View {
               let isIconFolder = item.isFolder && item.poster == nil
               Group {
                 if isIconFolder {
-                  TVFolderTile(title: item.title, selected: cardSelected)
+                  TVFolderTile(title: item.title, selected: cardSelected, pinned: item.subtitle == "已置顶")
                     .anchorPreference(key: MediaTitleAnchorKey.self, value: .bounds) { anchor in
                       model.focus.row == row + model.mediaFocusOffset && model.focus.column == col ? [item.id: anchor] : [:]
                     }
@@ -1335,6 +1342,84 @@ struct KeyboardScreen: View {
   var body: some View {
     ZStack {
       TVPopupBackdrop()
+      if !model.keyboardUsesOnScreenPad {
+        VStack(alignment: .leading, spacing: 26) {
+          HStack {
+            Label(model.keyboardTitle, systemImage: "iphone.gen3.radiowaves.left.and.right")
+              .font(.system(size: 30, weight: .bold))
+            Spacer()
+            Button { model.handle(.back) } label: {
+              Image(systemName: "xmark")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 36, height: 36)
+                .background(.primary.opacity(0.08), in: Circle())
+            }.buttonStyle(.plain).focusable(false)
+          }
+
+          HStack(spacing: 36) {
+            VStack(spacing: 10) {
+              if let qr = model.phoneCompanion.qrCodeImage(size: 220) {
+                Image(nsImage: qr)
+                  .interpolation(.none)
+                  .resizable()
+                  .frame(width: 210, height: 210)
+                  .padding(14)
+                  .background(.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+              }
+              Text(L("配对码：") + model.phoneCompanion.pin)
+                .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 14) {
+              Text(L("用手机输入更轻松"))
+                .font(.system(size: 24, weight: .bold))
+              Text(L("已添加到手机主屏幕的用户直接打开 MacTV 图标即可输入；首次使用可扫码一次并在 Safari 添加到主屏幕，之后无需再扫。"))
+                .font(.system(size: 16))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+              VStack(alignment: .leading, spacing: 4) {
+                Text(model.phoneCompanion.fixedURLString)
+                  .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                if let ipURL = model.phoneCompanion.backupIPURLString {
+                  Text(L("备用地址：") + ipURL)
+                    .font(.system(size: 14, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                }
+              }
+              .padding(.horizontal, 16).padding(.vertical, 12)
+              .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+              HStack(spacing: 14) {
+                TVButton(
+                  selected: model.phoneInputActionIndex == 0,
+                  action: { model.keyboardUsesOnScreenPad = true },
+                  hover: { model.phoneInputActionIndex = 0 }
+                ) {
+                  Label(L("切换到电视键盘"), systemImage: "keyboard")
+                    .font(.system(size: 18, weight: .semibold))
+                    .padding(.horizontal, 22).frame(height: 52)
+                    .background(.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                TVButton(
+                  selected: model.phoneInputActionIndex == 1,
+                  action: { model.handle(.back) },
+                  hover: { model.phoneInputActionIndex = 1 }
+                ) {
+                  Text(L("关闭"))
+                    .font(.system(size: 18, weight: .medium))
+                    .padding(.horizontal, 22).frame(height: 52)
+                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+              }.padding(.top, 6)
+            }
+          }
+        }
+        .padding(34)
+        .frame(width: 900)
+        .tvPopupSurface(radius: 28)
+      } else {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
           Text(model.keyboardTitle).font(.system(size: 28, weight: .bold))
@@ -1348,6 +1433,7 @@ struct KeyboardScreen: View {
           )
           .foregroundStyle(accent)
           Button(L("关闭")) { model.handle(.back) }.buttonStyle(.plain).focusable(false).padding(.leading, 20)
+          Button(L("手机输入")) { model.keyboardUsesOnScreenPad = false }.buttonStyle(.plain).focusable(false).padding(.leading, 16)
           Button(L("粘贴")) { model.pasteKeyboardText() }.buttonStyle(.plain).focusable(false).padding(.leading, 12)
         }
         HStack {
@@ -1441,6 +1527,7 @@ struct KeyboardScreen: View {
           }
         }
       }.padding(24).frame(width: 950).tvPopupSurface(radius: 30)
+      }
     }
   }
 }

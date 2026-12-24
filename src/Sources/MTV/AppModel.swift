@@ -229,6 +229,7 @@ struct LibraryScanObservation: Codable {
   @Published var section: Section = .home
   let information = AboutMacTV()
   private var informationSubscription: AnyCancellable?
+  let phoneCompanion = PhoneCompanionService()
   @Published var setupGuideVisible = false
   @Published var mediaSessionConsent: MediaSessionConsent?
   @Published var mediaSessionConsentSelection = 1
@@ -325,8 +326,16 @@ struct LibraryScanObservation: Codable {
   weak var systemTextView: MTVSystemTextView?
   @Published var keyboardSession = UUID()
   @Published var keyboardVisible = false {
-    didSet { if keyboardVisible && !oldValue { keyboardSession = UUID() } }
+    didSet {
+      if keyboardVisible && !oldValue {
+        keyboardSession = UUID()
+        keyboardUsesOnScreenPad = CommandLine.arguments.contains("--ui-smoke")
+        phoneInputActionIndex = 0
+      }
+    }
   }
+  @Published var keyboardUsesOnScreenPad = CommandLine.arguments.contains("--ui-smoke")
+  @Published var phoneInputActionIndex = 0
   @Published private(set) var textEntryTarget: TextEntryTarget = .search {
     didSet { keyboardSession = UUID() }
   }
@@ -897,6 +906,7 @@ struct LibraryScanObservation: Codable {
     }
   }
   func start() {
+    phoneCompanion.start(attachedTo: self)
     systemVolumeObserver = SystemVolumeObserver { [weak self] state in
       guard let self else { return }
       self.observedSystemVolume = state.volume; self.observedSystemMute = state.muted
@@ -1798,6 +1808,9 @@ struct LibraryScanObservation: Codable {
         }
         moduleNeedsLogin = page.requiresLogin == true
         var normalized = try PluginContentValidator.normalize(page.items, manifest: plugin.manifest)
+        if plugin.id == "mtv.quark", !append, path.isEmpty, query.isEmpty {
+          normalized = QuarkPinnedFoldersStore().mergeIntoRoot(normalized)
+        }
         if plugin.id == "mtv.quark", normalized.contains(where: { $0.kind == .photo }) {
           let photos = try await CloudPhotos.shared.registerQuarkDirectoryPhotos(data, account: quarkAccount)
           let byID = Dictionary(photos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -2114,6 +2127,16 @@ struct LibraryScanObservation: Codable {
     }
 
     if item.source == "mtv.quark" {
+      if item.isFolder, let ref = item.reference, !ref.isEmpty {
+        let pinned = QuarkPinnedFoldersStore().isPinned(reference: ref)
+        options.insert(ItemActionOption(
+          id: "quark-pin",
+          title: pinned ? L("取消置顶") : L("置顶到夸克首页"),
+          subtitle: pinned ? L("从夸克首页置顶区移除") : L("固定到夸克网盘根目录第一排，随时一键直达"),
+          symbol: pinned ? "pin.slash" : "pin.fill",
+          kind: .quarkTogglePin
+        ), at: 0)
+      }
       options.append(ItemActionOption(
         id: "quark-delete", title: L("移入夸克回收站…"),
         subtitle: L("删除到夸克网盘回收站，可随时恢复"),
@@ -2191,6 +2214,14 @@ struct LibraryScanObservation: Codable {
       }
     case .bilibiliFavorites:
       loadBilibiliFavoriteFolders(for: item)
+    case .quarkTogglePin:
+      guard let ref = item.reference, !ref.isEmpty else { itemActions.close(); return }
+      let pinned = QuarkPinnedFoldersStore().toggle(reference: ref, title: item.title)
+      itemActions.close()
+      if section == .bilibili, activePlugin?.id == "mtv.quark", modulePath.isEmpty, search.isEmpty {
+        loadModule()
+      }
+      showToast(pinned ? L("已置顶到夸克首页") : L("已取消置顶"))
     case .quarkDelete:
       runPluginManage(pluginID: "mtv.quark", input: [
         "operation": "delete", "reference": item.reference ?? item.id
@@ -3098,6 +3129,50 @@ struct LibraryScanObservation: Codable {
       }
       return
     }
+    if phoneCompanion.isPanelPresented {
+      switch action {
+      case .back, .home, .menu: phoneCompanion.isPanelPresented = false
+      case .left, .up: phoneCompanion.panelSelection = max(0, phoneCompanion.panelSelection - 1)
+      case .right, .down: phoneCompanion.panelSelection = min(1, phoneCompanion.panelSelection + 1)
+      case .select:
+        if phoneCompanion.panelSelection == 0 {
+          phoneCompanion.regeneratePin(); showToast(L("已刷新配对码"))
+        } else {
+          phoneCompanion.revokeAllDevices(); showToast(L("已解绑所有手机"))
+        }
+      default: break
+      }
+      return
+    }
+    if keyboardVisible && !keyboardUsesOnScreenPad {
+      switch action {
+      case .back, .home:
+        finishTextEntry(commit: false)
+        rebuildFocus()
+      case .left, .up:
+        phoneInputActionIndex = max(0, phoneInputActionIndex - 1)
+      case .right, .down:
+        phoneInputActionIndex = min(1, phoneInputActionIndex + 1)
+      case .select:
+        if phoneInputActionIndex == 0 {
+          keyboardUsesOnScreenPad = true
+        } else {
+          finishTextEntry(commit: false)
+          rebuildFocus()
+        }
+      case .delete: backspace()
+      case .text(let text):
+        keyboardUsesOnScreenPad = true
+        if chinese, text.unicodeScalars.allSatisfy({ (65...90).contains($0.value) || (97...122).contains($0.value) || $0.value == 39 }) {
+          insertPinyin(text.lowercased())
+        } else {
+          finishComposition()
+          inputText += text
+        }
+      default: break
+      }
+      return
+    }
     if keyboardVisible {
       switch action {
       case .back:
@@ -3397,6 +3472,81 @@ struct LibraryScanObservation: Codable {
     default: break
     }
   }
+  func handleCompanionInput(_ rawText: String, submit: Bool) -> String {
+    let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return L("输入为空") }
+    if keyboardVisible {
+      clearPinyin()
+      inputText = trimmed
+      if submit {
+        if textEntryTarget == .search {
+          keyboardVisible = false
+          keyboardDraft = ""
+          if let savedKeyboardMode { (chinese, uppercase) = savedKeyboardMode }
+          savedKeyboardMode = nil
+          if section == .bilibili {
+            if isRetroArchModule { loadRetroArch(query: trimmed) }
+            else { loadModule(action: "search", input: ["query": trimmed]) }
+          } else {
+            rootBrowseCache = nil
+            rebuildFocus()
+          }
+          showToast(L("正在搜索：") + trimmed)
+        } else {
+          finishTextEntry(commit: true)
+          rebuildFocus()
+          showToast(L("已填入手机输入"))
+        }
+      }
+      return L("已发送到电视")
+    }
+    guard let route = PhoneCompanionInputRouter.route(trimmed) else { return L("输入为空") }
+    switch route {
+    case .bilibiliLookup(let reference):
+      if let bili = plugins.first(where: { $0.id == "mtv.bilibili" }) {
+        if playbackPresented { stopPlayback() }
+        openModule(bili)
+        lookupModule(reference, owner: "mtv.bilibili")
+        showToast(L("正在打开手机推送的 B 站视频"))
+        return L("已推送到 B 站打开")
+      }
+      return L("未找到 B 站模块")
+    case .search(let query):
+      if playbackPresented { stopPlayback() }
+      detail = nil
+      search = query
+      if section == .bilibili {
+        if isRetroArchModule { loadRetroArch(query: query) }
+        else { loadModule(action: "search", input: ["query": query]) }
+      } else {
+        navigate(.library)
+        search = query
+        rootBrowseCache = nil
+        rebuildFocus()
+      }
+      showToast(L("手机搜索：") + query)
+      return L("已在电视开始搜索")
+    }
+  }
+  func handleCompanionControl(_ action: String) {
+    switch action {
+    case "up": handle(.up)
+    case "down": handle(.down)
+    case "left": handle(.left)
+    case "right": handle(.right)
+    case "select": handle(.select)
+    case "back": handle(.back)
+    case "home": handle(.home)
+    case "menu": handle(.menu)
+    case "playPause":
+      if playbackPresented { playerCommand(1) } else { handle(.select) }
+    case "seekBack":
+      if playbackPresented { quickSeekPlayback(by: -10) } else { handle(.left) }
+    case "seekForward":
+      if playbackPresented { quickSeekPlayback(by: 10) } else { handle(.right) }
+    default: break
+    }
+  }
   func performSetting(_ setting: TVSetting) {
     settingsGroup = setting.row; settingsSidebarFocus = false
     focus.select(row: setting.row, column: setting.column)
@@ -3417,6 +3567,9 @@ struct LibraryScanObservation: Codable {
       }
     case .metadata: prepareAutomaticMetadata()
     case .fullscreen: NSApp.keyWindow?.toggleFullScreen(nil)
+    case .phoneCompanion:
+      phoneCompanion.panelSelection = 0
+      phoneCompanion.isPanelPresented = true
     case .accounts:
       for plugin in plugins where plugin.manifest.authentication != nil { login.refresh(plugin) }
       accountSettingsIndex = 0; accountSettingsVisible = true
