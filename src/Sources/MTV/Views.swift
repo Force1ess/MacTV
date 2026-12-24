@@ -400,7 +400,7 @@ struct RootView: View {
         if model.navigationCustomizationVisible { TVNavigationPanel(model: model) }
         if model.pluginManager.isPresented { PluginManagerPanel(controller: model.pluginManager) }
         if model.pluginFolders.isPresented { LocalFolderPanel(controller: model.pluginFolders) }
-        if model.gameFolders.isPresented { LocalFolderPanel(controller: model.gameFolders) }
+        if model.romFolders.isPresented { LocalFolderPanel(controller: model.romFolders) }
         if model.metadata.isPresented { MetadataPanel(controller: model.metadata) }
         if model.automaticMetadata.isPresented {
           AutomaticMetadataPanel(controller: model.automaticMetadata)
@@ -617,15 +617,15 @@ struct RootView: View {
         symbol: !model.modulePath.isEmpty ? "arrow.uturn.backward" : model.moduleSupportsSearch ? "magnifyingglass" : "arrow.clockwise", column: 0) {
         model.modulePrimaryAction()
       }
-      if model.isMacNativeGamesModule {
+      if model.isRetroArchModule {
         moduleUtility(L("刷新"), symbol: "arrow.clockwise", column: 1) {
-          model.loadMacNativeGames(query: model.search)
+          model.loadRetroArch(query: model.search)
         }
-        moduleUtility(L("添加目录"), symbol: "folder.badge.plus", column: 2) {
-          model.presentMacNativeGamesFolderPicker()
+        moduleUtility(L("ROM 目录"), symbol: "folder.badge.plus", column: 2) {
+          model.presentRetroArchROMFolderPicker()
         }
-        moduleUtility("MNG Launcher", symbol: "wrench.and.screwdriver", column: 3) {
-          model.openMacNativeGamesLauncher()
+        moduleUtility(L("打开 RetroArch"), symbol: "arcade.stick.console", column: 3) {
+          model.openRetroArchApp()
         }
       }
       if model.moduleSupportsLookup {
@@ -640,13 +640,14 @@ struct RootView: View {
           model.showLogin(plugin)
         }
       }
-    }
+    }.layoutPriority(1)
   }
   private func moduleUtility(_ title: String, symbol: String, column: Int, action: @escaping () -> Void) -> some View {
     TVButton(selected: model.focus.row == model.moduleToolbarRow && model.focus.column == column,
       action: action, hover: { model.focus.select(row: model.moduleToolbarRow, column: column) }) {
       Label(title, systemImage: symbol).font(.system(size: 16, weight: .medium))
-        .lineLimit(1).padding(.horizontal, 16).padding(.vertical, 10)
+        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
   }
@@ -666,11 +667,18 @@ struct RootView: View {
           if !model.modulePath.isEmpty {
             Text(model.moduleLocationTitle).font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
           } else if let plugin = model.activePlugin, let icon = BrandIcon.image(for: plugin) {
-            Image(nsImage: icon).resizable().scaledToFit().frame(width: 28, height: 28).clipShape(RoundedRectangle(cornerRadius: 7))
+            Image(nsImage: icon).resizable().scaledToFit().frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 8))
             Text(model.moduleTitle).font(.system(size: 22, weight: .bold))
-          } else if model.isMacNativeGamesModule {
-            Image(systemName: "gamecontroller.fill").font(.system(size: 22, weight: .semibold)).foregroundStyle(.blue)
-            Text(model.moduleTitle).font(.system(size: 22, weight: .bold))
+            if model.isRetroArchModule {
+              let coreSummary = model.retroArchSnapshot.cores.isEmpty
+                ? (model.retroArchSnapshot.appURL == nil ? L("未安装") : L("待下载核心"))
+                : model.retroArchSnapshot.cores.prefix(4).map(\.name).joined(separator: " · ")
+              Text(coreSummary)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12).padding(.vertical, 5)
+                .background(.primary.opacity(0.08), in: Capsule())
+            }
           }
           Spacer(minLength: 16)
           moduleUtilities
@@ -683,6 +691,8 @@ struct RootView: View {
       }
       if model.hasBilibiliTabs {
         BilibiliNavigation(model: model)
+      } else if model.hasRetroArchSystemTabs {
+        retroArchSystemBar
       }
       if model.section == .library || (model.section == .bilibili && !model.hasModuleSubnavigation) {
         HStack(spacing: 12) {
@@ -758,7 +768,7 @@ struct RootView: View {
     let cardWidth = max(
       130, (width - 128 - CGFloat(model.gridColumns - 1) * 24) / CGFloat(model.gridColumns))
     let landscape =
-      (model.section == .bilibili && !model.isMacNativeGamesModule) || (model.section == .library && !model.libraryPath.isEmpty)
+      (model.section == .bilibili && !model.isRetroArchModule) || (model.section == .library && !model.libraryPath.isEmpty)
     let showsGridHeader = model.section == .home
       || !model.search.isEmpty
       || (model.section == .library && (!model.libraryPath.isEmpty || model.libraryBrowseOptions.kind != .all || !model.filtered.isEmpty))
@@ -784,13 +794,17 @@ struct RootView: View {
         }
       }
       if model.filtered.isEmpty, !model.loading, model.section != .bilibili || model.moduleLoadFailure == nil {
-        if model.isMacNativeGamesModule {
+        if model.isRetroArchModule {
+          let installed = model.retroArchSnapshot.appURL != nil
           ContentUnavailableView(
-            model.search.isEmpty ? L("未发现已构建的 MacNativeGames 游戏") : L("没有匹配的游戏"),
-            systemImage: "gamecontroller",
-            description: Text(model.search.isEmpty
-              ? L("自动扫描 /Applications、~/Applications 与 MNG Launcher 记录；若游戏存放在其他目录，请点右上角「添加目录」或打开 MNG Launcher。")
-              : L("换个关键词再试试。"))
+            !installed ? L("尚未安装 RetroArch")
+              : (model.search.isEmpty ? L("尚未发现复古游戏") : L("没有匹配的游戏")),
+            systemImage: "arcade.stick.console",
+            description: Text(!installed
+              ? L("可前往 retroarch.com 下载 macOS Metal 版，或运行 brew install --cask retroarch-metal；安装后点击右上角「打开 RetroArch」即可下载 PPSSPP 等核心并畅玩。")
+              : (model.search.isEmpty
+                ? L("可在 RetroArch 中扫描游戏生成播放列表，或点击右上角「ROM 目录」添加包含 PSP / PS1 / GBA / SNES 等 ROM 的文件夹。")
+                : L("换个关键词再试试。")))
           ).frame(maxWidth: .infinity, minHeight: 300)
         } else {
           ContentUnavailableView(
@@ -835,7 +849,7 @@ struct RootView: View {
                         Image(systemName: "tv").font(.system(size: 40, weight: .light))
                           .foregroundStyle(.white.opacity(0.35))
                       } else {
-                        Artwork(address: model.isMacNativeGamesItem(item) ? model.macNativeGamePoster(for: item) : (singleEpisode?.poster ?? item.poster), placeholder: model.isMacNativeGamesItem(item) ? "gamecontroller.fill" : item.kind == .photo ? "photo" : item.kind == .audio ? "music.note" : "film",
+                        Artwork(address: singleEpisode?.poster ?? item.poster, placeholder: item.source == "mtv.retroarch" ? "arcade.stick.console.fill" : item.kind == .photo ? "photo" : item.kind == .audio ? "music.note" : "film",
                           videoURL: videoItem.source == "local" && videoItem.localMetadata?.sourceReachable != false ? videoItem.url.flatMap(URL.init(string:)) : nil)
                       }
                     }.frame(height: cardHeight)
@@ -956,23 +970,133 @@ struct RootView: View {
       }
     }
   }
-  var extensions: some View {
-    VStack(alignment: .leading, spacing: 25) {
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(alignment: .top, spacing: 22) {
-          ForEach(Array(model.plugins.enumerated()), id: \.element.id) { index, plugin in
-            pluginCard(plugin, column: index)
+  private var retroArchSystemBar: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 10) {
+        ForEach(Array(model.retroArchSystems.enumerated()), id: \.element) { index, system in
+          let title = system.isEmpty ? L("全部") : system
+          let active = model.retroArchSelectedSystem == system
+          let focused = model.focus.row == model.bilibiliChannelRow && model.focus.column == index
+          Button {
+            model.focus.select(row: model.bilibiliChannelRow, column: index)
+            model.selectRetroArchSystem(system)
+          } label: {
+            Text(title)
+              .font(.system(size: 16, weight: active || focused ? .semibold : .medium))
+              .foregroundStyle(focused ? Color.black : (active ? Color.primary : Color.secondary))
+              .padding(.horizontal, 18).padding(.vertical, 9)
+              .background(
+                focused ? Color.white : (active ? Color.primary.opacity(0.16) : Color.primary.opacity(0.06)),
+                in: Capsule())
           }
-          appCard(
-            model.plugins.count, title: "管理插件",
-            symbol: "puzzlepiece.extension", colors: [.indigo, .purple]
-          ) {
-            model.focus.select(row: 1, column: model.plugins.count)
-            model.activate()
+          .buttonStyle(.plain)
+          .focusable(false)
+          .tvPointerFocus { model.focus.select(row: model.bilibiliChannelRow, column: index) }
+        }
+      }.padding(.vertical, 2)
+    }.id("row-\(model.bilibiliChannelRow)")
+  }
+
+  var extensions: some View {
+    VStack(alignment: .leading, spacing: 34) {
+      VStack(alignment: .leading, spacing: 14) {
+        Text(L("MacTV 模块")).font(.system(size: 22, weight: .bold)).tracking(-0.4)
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(alignment: .top, spacing: 22) {
+            ForEach(Array(model.plugins.enumerated()), id: \.element.id) { index, plugin in
+              pluginCard(plugin, column: index)
+            }
+            appCard(
+              model.plugins.count, title: L("管理插件"),
+              symbol: "puzzlepiece.extension", colors: [.indigo, .purple]
+            ) {
+              model.focus.select(row: 1, column: model.plugins.count)
+              model.activate()
+            }
+          }.padding(.vertical, 8).padding(.horizontal, 6)
+        }.padding(.horizontal, -6)
+      }.id("row-1")
+
+      VStack(alignment: .leading, spacing: 18) {
+        HStack(alignment: .firstTextBaseline) {
+          Text(L("本机应用")).font(.system(size: 22, weight: .bold)).tracking(-0.4)
+          Spacer()
+          Text(L("\(model.installedApps.count) 个应用"))
+            .font(.system(size: 15)).foregroundStyle(.secondary)
+        }
+        if model.installedApps.isEmpty {
+          ContentUnavailableView(L("正在读取本机应用"), systemImage: "square.grid.2x2")
+            .frame(maxWidth: .infinity, minHeight: 200)
+        } else {
+          LazyVStack(alignment: .leading, spacing: 24) {
+            ForEach(Array(model.installedAppRows.enumerated()), id: \.offset) { rowIndex, apps in
+              HStack(alignment: .top, spacing: 22) {
+                ForEach(Array(apps.enumerated()), id: \.element.id) { colIndex, app in
+                  let selected = model.focus.row == rowIndex + 2 && model.focus.column == colIndex
+                  TVButton(
+                    selected: selected,
+                    showsFocusRing: false,
+                    action: { model.launchInstalledApp(app) },
+                    hover: { model.focus.select(row: rowIndex + 2, column: colIndex) }
+                  ) {
+                    VStack(spacing: 11) {
+                      ZStack {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                          .fill(
+                            LinearGradient(
+                              colors: [
+                                Color.white.opacity(selected ? 0.16 : 0.08),
+                                Color.white.opacity(selected ? 0.08 : 0.03)
+                              ],
+                              startPoint: .topLeading,
+                              endPoint: .bottomTrailing
+                            )
+                          )
+                        Image(nsImage: BrandIcon.appIcon(forPath: app.path))
+                          .resizable()
+                          .interpolation(.high)
+                          .scaledToFit()
+                          .frame(width: 78, height: 78)
+                          .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+                      }
+                      .frame(height: 122)
+                      .frame(maxWidth: .infinity)
+                      .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                          .strokeBorder(Color.white.opacity(selected ? 0.94 : 0.08), lineWidth: selected ? 3 : 1)
+                      )
+                      .scaleEffect(selected && !reduceMotion ? 1.05 : 1)
+                      .shadow(color: .white.opacity(selected ? 0.16 : 0), radius: 14)
+                      .shadow(color: .black.opacity(selected ? 0.5 : 0), radius: 18, y: 8)
+                      .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: selected)
+
+                      Text(app.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .frame(maxWidth: .infinity)
+                  }
+                  .contextMenu {
+                    Button { model.launchInstalledApp(app) } label: { Label(L("打开应用"), systemImage: "play.fill") }
+                    Button {
+                      NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.path)])
+                    } label: {
+                      Label(L("在访达中显示"), systemImage: "folder")
+                    }
+                  }
+                }
+                if apps.count < 6 {
+                  ForEach(0..<(6 - apps.count), id: \.self) { _ in
+                    Color.clear.frame(maxWidth: .infinity)
+                  }
+                }
+              }.id("row-\(rowIndex + 2)")
+            }
           }
         }
       }
-    }.id("row-1")
+    }
   }
   var settings: some View { TVSettings(model: model) }
   @ViewBuilder var libraryIndexStatus: some View {

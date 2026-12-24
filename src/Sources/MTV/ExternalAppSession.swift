@@ -190,12 +190,19 @@ import MTVCore
     }
   }
 
-  /// Launches a standalone native macOS game (.app) such as a MacNativeGames build and
-  /// automatically brings MacTV back to the foreground once the game quits.
-  func launchNativeGame(at appURL: URL, bundleID: String, title: String, pluginID: String = "mtv.macnativegames") {
+  /// Launches any standalone macOS application (.app) — including installed Mac apps and
+  /// RetroArch with optional CLI launch arguments (-f -L <core> <rom>) — and brings MacTV
+  /// back to the foreground once the app terminates.
+  func launchStandaloneApp(
+    at appURL: URL,
+    bundleID: String,
+    title: String,
+    arguments: [String] = [],
+    pluginID: String = "mtv.apps"
+  ) {
     guard FileManager.default.fileExists(atPath: appURL.path) else {
       phase = "not-installed"
-      message = L("未找到游戏应用「\(title)」，请点击刷新或检查游戏目录。")
+      message = L("未找到应用「\(title)」，请确认已安装后再试。")
       onIssue?(message)
       return
     }
@@ -209,6 +216,10 @@ import MTVCore
 
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.activates = true
+    if !arguments.isEmpty {
+      configuration.arguments = arguments
+      configuration.createsNewApplicationInstance = true
+    }
     NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { [weak self] runningApp, error in
       Task { @MainActor in
         guard let self, self.generation == attempt else { return }
@@ -218,12 +229,12 @@ import MTVCore
           self.onIssue?(self.message)
           return
         }
-        self.watchNativeGame(runningApp: runningApp, appURL: appURL, bundleID: bundleID, attempt: attempt)
+        self.watchStandaloneApp(runningApp: runningApp, appURL: appURL, bundleID: bundleID, attempt: attempt)
       }
     }
   }
 
-  private func watchNativeGame(runningApp: NSRunningApplication?, appURL: URL, bundleID: String, attempt: UUID) {
+  private func watchStandaloneApp(runningApp: NSRunningApplication?, appURL: URL, bundleID: String, attempt: UUID) {
     phase = "active"
     let canonicalPath = appURL.resolvingSymlinksInPath().standardizedFileURL.path
     observation = Task { [weak self] in

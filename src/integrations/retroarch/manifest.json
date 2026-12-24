@@ -1,0 +1,23 @@
+{
+  "id": "mtv.retroarch",
+  "name": "RetroArch",
+  "localizedNames": {
+    "en": "RetroArch",
+    "zh-Hans": "RetroArch"
+  },
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "plugin.js",
+  "domains": [],
+  "capabilities": [
+    "browse",
+    "search"
+  ],
+  "presentation": {
+    "symbol": "arcade.stick.console.fill",
+    "tint": "purple",
+    "summary": "开源多机种复古游戏模拟器，支持 PSP / PS1 / GBA / SNES 等核心",
+    "availability": "preview",
+    "showOnHome": true
+  }
+}

@@ -4,7 +4,7 @@
 
 简体中文 · [English](docs/README.en.md)
 
-用遥控器或触控板浏览海报墙，播放硬盘与网盘里的影片，打开哔哩哔哩，并直接启动 MacNativeGames 原生游戏与 Steam 大屏模式。
+用遥控器或触控板浏览海报墙，播放硬盘与网盘里的影片，打开哔哩哔哩、RetroArch 复古游戏模拟器、Steam 大屏，并一键启动本机全部 macOS 应用。
 
 <table>
   <tr><th>首页</th><th>影片海报墙</th></tr>
@@ -12,19 +12,19 @@
     <td width="50%"><img src="docs/screenshots/home.zh-CN.jpg" alt="首页"></td>
     <td width="50%"><img src="docs/screenshots/library.jpg" alt="影片海报墙"></td>
   </tr>
-  <tr><th>影片详情</th><th>播放界面</th></tr>
+  <tr><th>播放界面</th><th>哔哩哔哩</th></tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/detail.jpg" alt="影片详情"></td>
     <td width="50%"><img src="docs/screenshots/player.jpg" alt="播放界面"></td>
-  </tr>
-  <tr><th>哔哩哔哩</th><th>夸克网盘</th></tr>
-  <tr>
     <td width="50%"><img src="docs/screenshots/bilibili.jpg" alt="哔哩哔哩"></td>
-    <td width="50%"><img src="docs/screenshots/quark.jpg" alt="夸克网盘"></td>
   </tr>
-  <tr><th>原生游戏（MacNativeGames）</th><th>设置</th></tr>
+  <tr><th>夸克网盘</th><th>RetroArch 模拟器</th></tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/games.jpg" alt="原生游戏"></td>
+    <td width="50%"><img src="docs/screenshots/quark.jpg" alt="夸克网盘"></td>
+    <td width="50%"><img src="docs/screenshots/retroarch.jpg" alt="RetroArch 模拟器"></td>
+  </tr>
+  <tr><th>应用与本机程序</th><th>设置</th></tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/apps.jpg" alt="应用与本机程序"></td>
     <td width="50%"><img src="docs/screenshots/settings.jpg" alt="设置"></td>
   </tr>
 </table>
@@ -37,18 +37,19 @@
 - **随心播放**：液态玻璃极简播控栏、最高 200% 电视音量增益、音轨与字幕切换、倍速播放与遥控盲操。
 - **哔哩哔哩**：浏览首页推荐、热门、排行榜、动态、收藏夹与稍后再看；支持竖屏与高清播放，以及遥控器菜单直接加入/移出稍后再看和收藏夹。
 - **夸克网盘**：扫码或从 Chrome 登录，浏览目录与图片，兼容原画 MKV、MP4 与转码流，并支持移入回收站等条目管理。
-- **原生游戏与 Steam**：内置 Steam 大屏模式；通过 [MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) 安装官方 [MacNativeGames](https://github.com/ly05010419/MacNativeGames) 插件后，可自动发现本机已构建游戏与封面，一键启动、退出自动返回 MacTV，并支持呼出 MNG Launcher。
+- **RetroArch 复古游戏（一级内置集成）**：自动读取 RetroArch 播放列表、盒装封面与已安装核心（PPSSPP / SwanStation / mGBA / Snes9x / Dolphin 等），支持按机种筛选、自定义 ROM 目录、全屏直启游戏并在退出后自动返回 MacTV。
+- **应用中心与 Steam**：内置 Steam 大屏模式；「应用」标签自动列出本机全部已安装 macOS 应用与原生游戏，遥控一键启动、退出自动回 MacTV。
 - **为沙发上的操作设计**：方向导航、逐层返回、卡片管理菜单、自定义顶部导航栏、屏幕键盘与中文拼音输入，搭配深色与浅色外观。
 
 ## 开始使用
 
 1. 下载 MacTV，将 **MacTV.app** 拖入“应用程序”。
 2. 打开应用，按引导添加影片文件夹或 SMB 共享，选择电视或扬声器。
-3. 登录哔哩哔哩、夸克网盘，或直接播放影片与启动游戏。推荐搭配方向键遥控器与触控板。
+3. 登录哔哩哔哩、夸克网盘，或直接播放影片、打开 RetroArch 与本机应用。推荐搭配方向键遥控器与触控板。
 
 ## 扩展与参与
 
-[MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) 提供官方 **MacNativeGames 原生游戏插件**、独立插件 SDK 与更多社区扩展。
+[MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) 提供独立插件 SDK 与更多社区扩展。
 
 [插件开发](docs/PLUGIN-DEVELOPMENT.zh-CN.md) · [从源码构建](docs/BUILDING.zh-CN.md) · [参与贡献](docs/CONTRIBUTING.md) · [更新记录](docs/CHANGELOG.md)
 

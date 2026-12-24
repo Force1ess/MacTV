@@ -23,9 +23,10 @@ struct ItemActionOption: Identifiable, Hashable {
     case bilibiliFavorites
     case quarkDelete
     case localTrash
-    case launchNativeGame
+    case launchRetroArchGame
+    case openRetroArchUI
+    case launchInstalledApp(path: String, bundleID: String, name: String)
     case revealInFinder
-    case openMNGLauncher
   }
 
   let id: String

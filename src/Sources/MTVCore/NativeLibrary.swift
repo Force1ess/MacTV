@@ -68,7 +68,6 @@ public final class NativeLibrary: @unchecked Sendable {
   private var musicRows: MusicLibraryCatalog?
   private var musicReadAt = Date.distantPast
   private var musicURLs: [String: URL] = [:]
-  private var macNativeGamesByRef: [String: MacNativeGame] = [:]
   public func requestAsync(pluginID: String, services: [String], service: String, input: [String:String], cancellation: NativeLibraryCancellation) async throws -> Data {
     try await NativeLibraryWork.run(cancellation:cancellation) { [self] in
       try request(pluginID:pluginID,services:services,service:service,input:input,cancellation:cancellation)
@@ -90,36 +89,7 @@ public final class NativeLibrary: @unchecked Sendable {
     roots.removeValue(forKey:pluginID); shares.removeValue(forKey:pluginID); failures.removeValue(forKey:pluginID)
     leases[pluginID]=UUID()
     musicURLs = musicURLs.filter { !$0.key.hasPrefix(pluginID+":") }
-    macNativeGamesByRef = macNativeGamesByRef.filter { !$0.key.hasPrefix(pluginID+":") }
   }
-  public func macNativeGame(pluginID: String, reference: String) -> MacNativeGame? {
-    lock.lock(); defer { lock.unlock() }
-    return macNativeGamesByRef[pluginID + ":" + reference]
-  }
-  private func discoverMacNativeGames(pluginID: String) -> [MediaItem] {
-    let customFolders = CommandLine.arguments.contains("--ui-smoke") ? [] : MacNativeGamesCatalog.loadCustomFolders()
-    let prefersChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") ?? true
-    let games = MacNativeGamesCatalog.discover(customFolders: customFolders, prefersChinese: prefersChinese)
-    lock.lock()
-    macNativeGamesByRef = macNativeGamesByRef.filter { !$0.key.hasPrefix(pluginID + ":") }
-    for game in games { macNativeGamesByRef[pluginID + ":" + game.id] = game }
-    lock.unlock()
-    return games.map { game in
-      let subtitle = game.version.isEmpty ? "MacNativeGames" : "MacNativeGames · v\(game.version)"
-      return MediaItem(
-        id: game.id,
-        title: game.title,
-        subtitle: subtitle,
-        overview: "",
-        poster: nil,
-        url: nil,
-        source: pluginID,
-        reference: game.id,
-        kind: .video
-      )
-    }
-  }
-
   public func request(pluginID: String, services: [String], service: String, input: [String: String], cancellation: NativeLibraryCancellation = NativeLibraryCancellation()) throws -> Data {
     try cancellation.check()
     lock.lock(); let lease=leases[pluginID]; lock.unlock()
@@ -139,8 +109,6 @@ public final class NativeLibrary: @unchecked Sendable {
         try share?.validateCurrentMount()
       }
     case "music": items = try tracks(pluginID: pluginID, input:input, cancellation:cancellation,lease:lease)
-    case "macnativegames":
-      items = discoverMacNativeGames(pluginID: pluginID)
     default: throw MTVError.message("Unknown native library service")
     }
     lock.lock(); let valid=leases[pluginID]==lease; lock.unlock()

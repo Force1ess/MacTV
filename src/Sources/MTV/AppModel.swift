@@ -61,11 +61,18 @@ struct LibraryScanObservation: Codable {
   let savedSources = SavedSourcesController()
   let pluginManager = PluginManagerController()
   let pluginFolders = LocalFolderController()
-  let gameFolders = LocalFolderController()
+  let romFolders = LocalFolderController()
   private var pluginManagerSubscription: AnyCancellable?
   private var pluginFolderSubscription: AnyCancellable?
-  private var gameFolderSubscription: AnyCancellable?
-  @Published private(set) var macNativeGames: [MacNativeGame] = []
+  private var romFolderSubscription: AnyCancellable?
+  @Published private(set) var installedApps: [InstalledMacApp] = []
+  @Published private(set) var retroArchSnapshot = RetroArchLibrarySnapshot(appURL: nil, cores: [], games: [])
+  @Published var retroArchSelectedSystem: String = ""
+  var installedAppRows: [[InstalledMacApp]] {
+    stride(from: 0, to: installedApps.count, by: 6).map {
+      Array(installedApps[$0..<min($0 + 6, installedApps.count)])
+    }
+  }
   private var pluginCatalogGeneration = UUID()
   let libraryOverview = LibraryOverviewController()
   let libraryBrowser = LibraryBrowseController()
@@ -273,11 +280,10 @@ struct LibraryScanObservation: Codable {
   @Published var activePlugin: PluginRecord?
   @Published var bilibiliChannel: BilibiliChannel = .home
   var hasBilibiliTabs: Bool { section == .bilibili && activePlugin?.id == "mtv.bilibili" }
-  var isMacNativeGamesModule: Bool { section == .bilibili && activePlugin?.isMacNativeGamesPlugin == true }
-  var hasModuleSubnavigation: Bool { hasBilibiliTabs || (section == .bilibili && (activePlugin?.id == "mtv.quark" || activePlugin?.isMacNativeGamesPlugin == true)) }
-  func isMacNativeGamesItem(_ item: MediaItem) -> Bool {
-    plugins.first(where: { $0.id == item.source })?.isMacNativeGamesPlugin == true || item.source == "community.macnativegames"
-  }
+  var isRetroArchModule: Bool { section == .bilibili && activePlugin?.id == "mtv.retroarch" }
+  var retroArchSystems: [String] { [""] + retroArchSnapshot.systems }
+  var hasRetroArchSystemTabs: Bool { isRetroArchModule && !retroArchSnapshot.systems.isEmpty }
+  var hasModuleSubnavigation: Bool { hasBilibiliTabs || (section == .bilibili && (activePlugin?.id == "mtv.quark" || activePlugin?.id == "mtv.retroarch")) }
   var moduleToolbarRow: Int { 1 }
   let bilibiliChannelRow = 2
   @Published var moduleNextPage: String?
@@ -632,7 +638,7 @@ struct LibraryScanObservation: Codable {
     guard let parent = libraryPath.last else { return libraryCatalog.root }
     return libraryCatalog.displayedChildren(of: parent)
   }
-  var gridColumns: Int { (section == .bilibili && !isMacNativeGamesModule) || (section == .library && !libraryPath.isEmpty) ? 4 : 6 }
+  var gridColumns: Int { (section == .bilibili && !isRetroArchModule) || (section == .library && !libraryPath.isEmpty) ? 4 : 6 }
   var mediaRows: [[MediaItem]] {
     let items = visibleItems
     let columns = gridColumns
@@ -704,13 +710,14 @@ struct LibraryScanObservation: Codable {
     pluginFolders.onSelect = { [weak self] directory in self?.pluginManager.prepare(directory) }
     pluginFolders.onAddress = { [weak self] in self?.showPluginPath() }
     pluginFolders.onSystemPicker = { [weak self] in self?.choosePluginUsingSystemPanel() }
-    gameFolderSubscription = gameFolders.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
-    gameFolders.title = "选择 MacNativeGames 游戏目录"
-    gameFolders.shortcutTitle = "应用程序"
-    gameFolders.shortcutURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-    gameFolders.onSelect = { [weak self] directory in self?.addMacNativeGamesFolder(directory) }
-    gameFolders.onAddress = { [weak self] in self?.showLocalPath() }
-    gameFolders.onSystemPicker = { [weak self] in self?.chooseMacNativeGamesFolderUsingSystemPanel() }
+    romFolderSubscription = romFolders.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    romFolders.title = "选择 RetroArch ROM 目录"
+    romFolders.shortcutTitle = "个人目录"
+    romFolders.shortcutURL = FileManager.default.homeDirectoryForCurrentUser
+    romFolders.onSelect = { [weak self] directory in self?.addRetroArchROMFolder(directory) }
+    romFolders.onAddress = { [weak self] in self?.showLocalPath() }
+    romFolders.onSystemPicker = { [weak self] in self?.chooseRetroArchROMFolderUsingSystemPanel() }
+    if !CommandLine.arguments.contains("--ui-smoke") { loadInstalledApps() }
     pluginManager.onAdd = { [weak self] in
       guard let self else { return }; self.pluginFolders.present(at: self.pluginFolders.shortcutURL)
     }
@@ -1361,13 +1368,14 @@ struct LibraryScanObservation: Codable {
     case .library: focus.rows = [5, 3 + (needsSMBReconnect ? 1 : 0)] + mediaRows.map(\.count)
     case .bilibili:
       var rows: [Int] = [5]
-      let actionColumns: Int = isMacNativeGamesModule ? 4 : ((activePlugin?.manifest.authentication == nil ? 1 : 2) + (moduleSupportsLookup ? 1 : 0))
+      let actionColumns: Int = isRetroArchModule ? 4 : ((activePlugin?.manifest.authentication == nil ? 1 : 2) + (moduleSupportsLookup ? 1 : 0))
       rows.append(actionColumns)
       if hasBilibiliTabs { rows.append(BilibiliChannel.allCases.count) }
+      else if hasRetroArchSystemTabs { rows.append(retroArchSystems.count) }
       rows.append(contentsOf: mediaRows.map(\.count))
       if moduleHasFooter { rows.append(1) }
       focus.rows = rows
-    case .extensions: focus.rows = [5, plugins.count + 1]
+    case .extensions: focus.rows = [navigationItemCount, plugins.count + 1] + installedAppRows.map(\.count)
     case .settings: focus.rows = [navigationItemCount] + TVSetting.groups.map(\.count)
     }
     focus.rows[0] = navigationItemCount
@@ -1574,8 +1582,8 @@ struct LibraryScanObservation: Codable {
       case .quark:
         guard let plugin = plugins.first(where: { $0.id == "mtv.quark" && $0.isAvailable }) else { return }
         openModule(plugin)
-      case .games:
-        guard let plugin = plugins.first(where: { $0.isMacNativeGamesPlugin && $0.isAvailable }) else { return }
+      case .retroarch:
+        guard let plugin = plugins.first(where: { $0.id == "mtv.retroarch" && $0.isAvailable }) else { return }
         openModule(plugin)
       case .extensions: navigate(.extensions)
       case .settings: navigate(.settings)
@@ -1589,9 +1597,9 @@ struct LibraryScanObservation: Codable {
     }
     let previousRow = focus.row
     let wasNavigation = focus.row == 0
-    if hasBilibiliTabs, wasNavigation, dy > 0 {
+    if (hasBilibiliTabs || hasRetroArchSystemTabs), wasNavigation, dy > 0 {
       focus.select(row: bilibiliChannelRow, column: 0)
-    } else if hasModuleSubnavigation, !hasBilibiliTabs, wasNavigation, dy > 0,
+    } else if hasModuleSubnavigation, !hasBilibiliTabs, !hasRetroArchSystemTabs, wasNavigation, dy > 0,
       focus.rows.indices.contains(mediaFocusOffset) {
       focus.select(row: mediaFocusOffset, column: 0)
     } else {
@@ -1603,6 +1611,9 @@ struct LibraryScanObservation: Codable {
     } else if hasBilibiliTabs, focus.row == bilibiliChannelRow {
       let index = previousRow == bilibiliChannelRow ? focus.column : (BilibiliChannel.allCases.firstIndex(of: bilibiliChannel) ?? 2)
       selectBilibiliChannel(at: index)
+    } else if hasRetroArchSystemTabs, focus.row == bilibiliChannelRow {
+      let index = previousRow == bilibiliChannelRow ? focus.column : (retroArchSystems.firstIndex(of: retroArchSelectedSystem) ?? 0)
+      if retroArchSystems.indices.contains(index) { selectRetroArchSystem(retroArchSystems[index]) }
     }
     if section == .bilibili, dy != 0, focus.row == moduleToolbarRow, previousRow != moduleToolbarRow {
       focus.select(row: moduleToolbarRow, column: 0)
@@ -1643,7 +1654,7 @@ struct LibraryScanObservation: Codable {
     login.close(reload: false)
     metadata.close()
     automaticMetadata.close()
-    localFolders.close(); gameFolders.close()
+    localFolders.close(); romFolders.close()
     playbackRequestID = UUID()
     if value == .bilibili {
       guard let plugin = plugins.first(where: { $0.id == "mtv.bilibili" }) else {
@@ -1658,6 +1669,7 @@ struct LibraryScanObservation: Codable {
     moduleLoadFailure = nil
     loading = false
     section = value
+    if value == .extensions, !DocumentationPreview.isActive { loadInstalledApps() }
     libraryPath = []
     libraryHistory = []
     search = ""
@@ -1718,6 +1730,10 @@ struct LibraryScanObservation: Codable {
     guard let plugin = activePlugin else { return }
     if DocumentationPreview.isActive {
       DocumentationPreview.applyInteractiveModule(plugin, to: self)
+      return
+    }
+    if plugin.id == "mtv.retroarch" {
+      loadRetroArch(query: action == "search" ? (input["query"] ?? search) : search)
       return
     }
 
@@ -1869,7 +1885,7 @@ struct LibraryScanObservation: Codable {
     } catch { notice = error.localizedDescription }
   }
   func activateCard(_ item: MediaItem) {
-    if isMacNativeGamesItem(item) { launchMacNativeGame(item); return }
+    if item.source == "mtv.retroarch" { launchRetroArchGame(item); return }
     if item.kind == .photo || item.kind == .audio { openNativeMedia(item); return }
     if var episode = libraryCatalog.singlePlayableEpisode(of: item) {
       episode.title = item.title
@@ -1973,11 +1989,11 @@ struct LibraryScanObservation: Codable {
     return visibleItems[index]
   }
   func itemActionOptions(for item: MediaItem) -> [ItemActionOption] {
-    if isMacNativeGamesItem(item) {
+    if item.source == "mtv.retroarch" {
       return [
-        ItemActionOption(id: "mng-launch", title: L("启动游戏"), subtitle: L("退出游戏后自动返回 MacTV"), symbol: "play.fill", kind: .launchNativeGame),
-        ItemActionOption(id: "mng-reveal", title: L("在访达中显示"), symbol: "folder", kind: .revealInFinder),
-        ItemActionOption(id: "mng-launcher", title: L("打开 MNG Launcher"), subtitle: L("管理游戏构建、Mod 与存档"), symbol: "wrench.and.screwdriver", kind: .openMNGLauncher)
+        ItemActionOption(id: "ra-launch", title: L("启动游戏（全屏）"), subtitle: L("通过 RetroArch 直接启动，退出自动返回 MacTV"), symbol: "play.fill", kind: .launchRetroArchGame),
+        ItemActionOption(id: "ra-ui", title: L("打开 RetroArch 主界面"), subtitle: L("下载/管理核心（PPSSPP 等）与手柄设置"), symbol: "arcade.stick.console", kind: .openRetroArchUI),
+        ItemActionOption(id: "ra-reveal", title: L("在访达中显示 ROM"), symbol: "folder", kind: .revealInFinder)
       ]
     }
     let target = libraryCatalog.singlePlayableEpisode(of: item) ?? item
@@ -2145,17 +2161,20 @@ struct LibraryScanObservation: Codable {
       }
     case .localTrash:
       trashLocalItem(item, target: target)
-    case .launchNativeGame:
+    case .launchRetroArchGame:
       itemActions.close()
-      launchMacNativeGame(item)
+      launchRetroArchGame(item)
+    case .openRetroArchUI:
+      itemActions.close()
+      openRetroArchApp()
+    case .launchInstalledApp(let path, let bundleID, let name):
+      itemActions.close()
+      externalApp.launchStandaloneApp(at: URL(fileURLWithPath: path), bundleID: bundleID, title: name)
     case .revealInFinder:
       itemActions.close()
-      if let path = macNativeGameAppPath(for: item) {
+      if let path = retroArchROMPath(for: item) ?? item.reference {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
       }
-    case .openMNGLauncher:
-      itemActions.close()
-      openMacNativeGamesLauncher()
     }
   }
   private struct PluginManageResponse: Decodable {
@@ -2259,74 +2278,157 @@ struct LibraryScanObservation: Codable {
       itemActions.setBusy(false, error: L("移至废纸篓失败：") + error.localizedDescription)
     }
   }
-  func loadMacNativeGames(query: String = "") {
-    loadModule(action: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "browse" : "search",
-               input: ["query": query])
-  }
-  func macNativeGameAppPath(for item: MediaItem) -> String? {
-    let ref = item.reference ?? item.id
-    if let game = NativeLibrary.shared.macNativeGame(pluginID: item.source, reference: ref) {
-      return game.appPath
+  func loadInstalledApps() {
+    Task {
+      let apps = await Task.detached(priority: .userInitiated) {
+        InstalledAppsCatalog.discover(includeSystemApps: true)
+      }.value
+      installedApps = apps
+      if section == .extensions { rebuildFocus() }
     }
-    if let ref = item.reference, ref.hasPrefix("/"), ref.lowercased().hasSuffix(".app") {
-      return ref
-    }
-    return nil
   }
-  func macNativeGamePoster(for item: MediaItem) -> String? {
-    if let poster = item.poster { return poster }
-    let ref = item.reference ?? item.id
-    guard let coverPath = NativeLibrary.shared.macNativeGame(pluginID: item.source, reference: ref)?.coverPath else {
-      return nil
-    }
-    return URL(fileURLWithPath: coverPath).absoluteString
+  func setDocumentationInstalledApps(_ apps: [InstalledMacApp]) {
+    installedApps = apps
+    if section == .extensions { rebuildFocus() }
   }
-  func launchMacNativeGame(_ item: MediaItem) {
-    let ref = item.reference ?? item.id
-    let game = NativeLibrary.shared.macNativeGame(pluginID: item.source, reference: ref)
-    guard let path = game?.appPath ?? macNativeGameAppPath(for: item) else {
-      notice = L("无法定位游戏应用路径，请刷新后重试。")
+  func setDocumentationRetroArch(snapshot: RetroArchLibrarySnapshot) {
+    retroArchSnapshot = snapshot
+    retroArchSelectedSystem = ""
+    online = snapshot.games.map { $0.toMediaItem() }
+    if section == .bilibili { rebuildFocus() }
+  }
+  func launchInstalledApp(_ app: InstalledMacApp) {
+    externalApp.launchStandaloneApp(
+      at: URL(fileURLWithPath: app.path),
+      bundleID: app.bundleID,
+      title: app.name,
+      pluginID: "mtv.apps")
+  }
+  func presentInstalledAppActions(_ app: InstalledMacApp) {
+    let placeholder = MediaItem(
+      id: app.id,
+      title: app.name,
+      subtitle: app.category.isEmpty ? (app.isSystemApp ? L("系统应用") : L("本机应用")) : app.category,
+      overview: app.path,
+      source: "mtv.apps",
+      reference: app.path)
+    let options = [
+      ItemActionOption(
+        id: "app-open", title: L("打开应用"),
+        subtitle: L("退出应用后自动返回 MacTV"),
+        symbol: "play.fill",
+        kind: .launchInstalledApp(path: app.path, bundleID: app.bundleID, name: app.name)),
+      ItemActionOption(
+        id: "app-reveal", title: L("在访达中显示"),
+        symbol: "folder",
+        kind: .revealInFinder)
+    ]
+    itemActions.present(
+      item: placeholder,
+      options: options,
+      execute: { [weak self] item, option in self?.executeItemAction(option, for: item) },
+      toggleFavorite: { _, _ in })
+  }
+  func loadRetroArch(query: String = "") {
+    loadTask?.cancel()
+    moduleLoadFailure = nil
+    moduleNeedsLogin = false
+    moduleNextPage = nil
+    loading = true
+    let customFolders = CommandLine.arguments.contains("--ui-smoke") ? [] : RetroArchCatalog.loadCustomROMFolders()
+    let generation = UUID()
+    moduleGeneration = generation
+    loadTask = Task {
+      let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: RetroArchCatalog.bundleID)
+      let snapshot = await Task.detached(priority: .userInitiated) {
+        RetroArchCatalog.discover(appURL: appURL, customROMFolders: customFolders)
+      }.value
+      guard !Task.isCancelled, moduleGeneration == generation else { return }
+      retroArchSnapshot = snapshot
+      if !retroArchSelectedSystem.isEmpty, !snapshot.systems.contains(retroArchSelectedSystem) {
+        retroArchSelectedSystem = ""
+      }
+      applyRetroArchFilter(query: query)
+      loading = false
+      rebuildFocus()
+    }
+  }
+  func selectRetroArchSystem(_ system: String) {
+    retroArchSelectedSystem = system
+    applyRetroArchFilter(query: search)
+    rebuildFocus()
+  }
+  private func applyRetroArchFilter(query: String) {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let filteredGames = retroArchSnapshot.games.filter { game in
+      let matchesSystem = retroArchSelectedSystem.isEmpty || game.system == retroArchSelectedSystem
+      let matchesQuery = trimmed.isEmpty
+        || game.title.localizedCaseInsensitiveContains(trimmed)
+        || game.system.localizedCaseInsensitiveContains(trimmed)
+        || game.coreName.localizedCaseInsensitiveContains(trimmed)
+      return matchesSystem && matchesQuery
+    }
+    online = filteredGames.map { $0.toMediaItem() }
+  }
+  func retroArchROMPath(for item: MediaItem) -> String? {
+    retroArchSnapshot.games.first(where: { $0.id == item.id })?.romPath
+  }
+  func launchRetroArchGame(_ item: MediaItem) {
+    guard let appURL = retroArchSnapshot.appURL
+      ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: RetroArchCatalog.bundleID)
+      ?? RetroArchCatalog.discoverApp()
+    else {
+      notice = L("本机尚未安装 RetroArch。可前往 retroarch.com 下载或执行 brew install --cask retroarch-metal 安装后再启动。")
       return
     }
-    externalApp.launchNativeGame(
-      at: URL(fileURLWithPath: path),
-      bundleID: game?.bundleID ?? item.id,
-      title: item.title,
-      pluginID: item.source)
-  }
-  func openMacNativeGamesLauncher() {
-    let customFolders = MacNativeGamesCatalog.loadCustomFolders()
-    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: MacNativeGamesCatalog.launcherBundleID)
-      ?? MacNativeGamesCatalog.discoverLauncherApp(customFolders: customFolders)
-    {
-      externalApp.launchNativeGame(
-        at: url,
-        bundleID: MacNativeGamesCatalog.launcherBundleID,
-        title: "MNG Launcher")
-    } else {
-      notice = L("本机尚未安装 MNG Launcher。可从 GitHub（ly05010419/MacNativeGames）下载安装，或直接点击「添加目录」导入已构建的游戏 .app。")
+    guard let game = retroArchSnapshot.games.first(where: { $0.id == item.id }) else {
+      openRetroArchApp()
+      return
     }
+    let args = RetroArchCatalog.launchArguments(for: game, cores: retroArchSnapshot.cores, fullscreen: true)
+    if args.count < 4 {
+      notice = L("尚未找到匹配 \(game.system) 的 RetroArch 核心，将为你打开 RetroArch 主界面（可在「在线更新器 → 核心下载器」安装 PPSSPP / mGBA 等核心）。")
+      externalApp.launchStandaloneApp(
+        at: appURL, bundleID: RetroArchCatalog.bundleID, title: "RetroArch",
+        arguments: ["-f"], pluginID: "mtv.retroarch")
+      return
+    }
+    externalApp.launchStandaloneApp(
+      at: appURL, bundleID: RetroArchCatalog.bundleID, title: game.title,
+      arguments: args, pluginID: "mtv.retroarch")
   }
-  func presentMacNativeGamesFolderPicker() {
-    let start = MacNativeGamesCatalog.loadCustomFolders().last.map { URL(fileURLWithPath: $0, isDirectory: true) }
-      ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
-    gameFolders.present(at: start)
+  func openRetroArchApp() {
+    guard let appURL = retroArchSnapshot.appURL
+      ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: RetroArchCatalog.bundleID)
+      ?? RetroArchCatalog.discoverApp()
+    else {
+      notice = L("本机尚未安装 RetroArch。可前往 retroarch.com 下载（macOS Metal 版）或执行 brew install --cask retroarch-metal，安装后即可在 RetroArch 中下载 PSP（PPSSPP）等核心。")
+      return
+    }
+    externalApp.launchStandaloneApp(
+      at: appURL, bundleID: RetroArchCatalog.bundleID, title: "RetroArch",
+      arguments: ["-f"], pluginID: "mtv.retroarch")
   }
-  func addMacNativeGamesFolder(_ directory: URL) {
-    MacNativeGamesCatalog.addCustomFolder(directory.path)
-    gameFolders.close()
-    showToast(L("已添加游戏目录：") + directory.lastPathComponent)
-    if isMacNativeGamesModule { loadMacNativeGames(query: search) }
+  func presentRetroArchROMFolderPicker() {
+    let start = RetroArchCatalog.loadCustomROMFolders().last.map { URL(fileURLWithPath: $0, isDirectory: true) }
+      ?? FileManager.default.homeDirectoryForCurrentUser
+    romFolders.present(at: start)
   }
-  private func chooseMacNativeGamesFolderUsingSystemPanel() {
+  func addRetroArchROMFolder(_ directory: URL) {
+    RetroArchCatalog.addCustomROMFolder(directory.path)
+    romFolders.close()
+    showToast(L("已添加 ROM 目录：") + directory.lastPathComponent)
+    if isRetroArchModule { loadRetroArch(query: search) }
+  }
+  private func chooseRetroArchROMFolderUsingSystemPanel() {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.allowsMultipleSelection = false
     panel.prompt = L("选择目录")
-    panel.message = L("选择存放 MacNativeGames 游戏 .app 的目录")
+    panel.message = L("选择存放复古游戏 ROM 的文件夹（支持 PSP / PS1 / GBA / SNES / N64 / NDS 等）")
     if panel.runModal() == .OK, let url = panel.url {
-      addMacNativeGamesFolder(url)
+      addRetroArchROMFolder(url)
     }
   }
 
@@ -2862,14 +2964,14 @@ struct LibraryScanObservation: Codable {
       }
       return
     }
-    if gameFolders.isPresented && !keyboardVisible {
+    if romFolders.isPresented && !keyboardVisible {
       switch action {
-      case .up: gameFolders.move(-1)
-      case .down: gameFolders.move(1)
-      case .left: gameFolders.moveColumn(-1)
-      case .right: gameFolders.moveColumn(1)
-      case .select: gameFolders.activate()
-      case .back, .home: gameFolders.close()
+      case .up: romFolders.move(-1)
+      case .down: romFolders.move(1)
+      case .left: romFolders.moveColumn(-1)
+      case .right: romFolders.moveColumn(1)
+      case .select: romFolders.activate()
+      case .back, .home: romFolders.close()
       default: break
       }
       return
@@ -3216,6 +3318,10 @@ struct LibraryScanObservation: Codable {
         continueWatching.menu(continueWatching.entries[focus.column].id)
       } else if section == .home, focus.row == watchlistRow, watchlist.entries.indices.contains(focus.column) {
         watchlist.menu(watchlist.entries[focus.column].id)
+      } else if section == .extensions, focus.row >= 2,
+        installedAppRows.indices.contains(focus.row - 2),
+        installedAppRows[focus.row - 2].indices.contains(focus.column) {
+        presentInstalledAppActions(installedAppRows[focus.row - 2][focus.column])
       } else if let focusedItem = focusedGridMediaItem() {
         presentItemActions(for: focusedItem)
       } else { navigate(.settings) }
@@ -3285,10 +3391,15 @@ struct LibraryScanObservation: Codable {
       return
     }
     if section == .extensions {
-      if col < plugins.count {
-        openModule(plugins[col])
-      } else {
-        pluginManager.present()
+      if row == 1 {
+        if col < plugins.count {
+          openModule(plugins[col])
+        } else {
+          pluginManager.present()
+        }
+      } else if row >= 2, installedAppRows.indices.contains(row - 2),
+        installedAppRows[row - 2].indices.contains(col) {
+        launchInstalledApp(installedAppRows[row - 2][col])
       }
       return
     }
@@ -3298,12 +3409,16 @@ struct LibraryScanObservation: Codable {
       return
     }
     if hasBilibiliTabs, row == bilibiliChannelRow { selectBilibiliChannel(at: col); return }
+    if hasRetroArchSystemTabs, row == bilibiliChannelRow {
+      if retroArchSystems.indices.contains(col) { selectRetroArchSystem(retroArchSystems[col]) }
+      return
+    }
     if row == (section == .bilibili ? moduleToolbarRow : 1) {
-      if isMacNativeGamesModule {
+      if isRetroArchModule {
         switch col {
-        case 1: loadMacNativeGames(query: search)
-        case 2: presentMacNativeGamesFolderPicker()
-        case 3: openMacNativeGamesLauncher()
+        case 1: loadRetroArch(query: search)
+        case 2: presentRetroArchROMFolderPicker()
+        case 3: openRetroArchApp()
         default: modulePrimaryAction()
         }
         return
@@ -4322,7 +4437,7 @@ struct LibraryScanObservation: Codable {
     sourceNeedsSetup = false
     sourceSetup.close()
     savedSources.close()
-    pluginManager.close(); pluginFolders.close(); gameFolders.close()
+    pluginManager.close(); pluginFolders.close(); romFolders.close()
     libraryOverview.close()
     libraryBrowser.close()
     libraryScanID = UUID()
@@ -4495,8 +4610,3 @@ struct LibraryScanObservation: Codable {
   }
 }
 
-extension PluginRecord {
-  var isMacNativeGamesPlugin: Bool {
-    manifest.nativeLibraries?.contains("macnativegames") == true
-  }
-}

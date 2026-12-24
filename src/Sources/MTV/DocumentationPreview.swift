@@ -45,11 +45,12 @@ import SwiftUI
       let folders: [QuarkFolder]
       let videos: [QuarkVideo]
     }
-    struct GameEntry: Decodable {
+    struct RetroArchEntry: Decodable {
       let id: String
       let titleZh: String
       let titleEn: String
-      let version: String
+      let system: String
+      let core: String
       let artwork: String
     }
     struct PlayerSpec: Decodable {
@@ -70,7 +71,7 @@ import SwiftUI
     let library: [LibraryEntry]
     let bilibili: [BilibiliEntry]
     let quark: QuarkSection
-    let games: [GameEntry]?
+    let retroarch: [RetroArchEntry]?
   }
 
   static var isActive: Bool {
@@ -82,7 +83,7 @@ import SwiftUI
   private static var loadedShowcaseDir: URL?
   private static var preparedBilibili: [MediaItem] = []
   private static var preparedQuark: [MediaItem] = []
-  private static var preparedGames: [MediaItem] = []
+  private static var preparedRetroArch: RetroArchLibrarySnapshot = RetroArchLibrarySnapshot(appURL: nil, cores: [], games: [])
 
   static func locateShowcaseDirectory() -> URL? {
     let fm = FileManager.default
@@ -249,44 +250,37 @@ import SwiftUI
       return MediaItem(id: video.id, title: video.title, subtitle: video.subtitle, overview: "", poster: artURL, source: "mtv.quark", kind: .video)
     })
     preparedQuark = quarkItems
-    preparedGames = (manifest.games ?? []).map { game in
-      let artURL = showcaseDir.appendingPathComponent(game.artwork).absoluteString
-      return MediaItem(
-        id: game.id,
-        title: useChinese ? game.titleZh : game.titleEn,
-        subtitle: "MacNativeGames · v\(game.version)",
-        overview: "",
-        poster: artURL,
-        source: "community.macnativegames",
-        reference: "/Applications/\(game.titleEn).app",
-        kind: .video
+    let raGames: [RetroArchGame] = (manifest.retroarch ?? []).map { entry in
+      RetroArchGame(
+        id: entry.id,
+        title: useChinese ? entry.titleZh : entry.titleEn,
+        romPath: "/ROMs/\(entry.system)/\(entry.titleEn).rom",
+        system: entry.system,
+        playlistName: entry.system,
+        corePath: "/Cores/\(entry.core.lowercased())_libretro.dylib",
+        coreName: entry.core,
+        artworkPath: showcaseDir.appendingPathComponent(entry.artwork).path
       )
     }
-    if !model.plugins.contains(where: { $0.isMacNativeGamesPlugin }) {
-      let manifestJSON = Data(#"""
-      {
-        "id": "community.macnativegames",
-        "name": "MacNativeGames",
-        "localizedNames": {"en": "Native Games", "zh-Hans": "原生游戏"},
-        "version": "0.1.0",
-        "apiVersion": 2,
-        "entry": "plugin.js",
-        "domains": [],
-        "capabilities": ["browse", "search", "library"],
-        "nativeLibraries": ["macnativegames"],
-        "presentation": {
-          "symbol": "gamecontroller.fill",
-          "tint": "blue",
-          "summary": "MacNativeGames",
-          "availability": "preview",
-          "showOnHome": true
-        }
-      }
-      """#.utf8)
-      if let previewManifest = try? JSONDecoder().decode(PluginManifest.self, from: manifestJSON) {
-        model.plugins.append(PluginRecord(manifest: previewManifest, directory: root))
-      }
-    }
+    let raCores: [RetroArchCore] = [
+      RetroArchCore(id: "ppsspp", name: "PPSSPP", system: "PSP", path: "/Cores/ppsspp_libretro.dylib"),
+      RetroArchCore(id: "swanstation", name: "SwanStation", system: "PS1", path: "/Cores/swanstation_libretro.dylib"),
+      RetroArchCore(id: "mgba", name: "mGBA", system: "GBA", path: "/Cores/mgba_libretro.dylib"),
+      RetroArchCore(id: "snes9x", name: "Snes9x", system: "SNES", path: "/Cores/snes9x_libretro.dylib")
+    ]
+    preparedRetroArch = RetroArchLibrarySnapshot(appURL: URL(fileURLWithPath: "/Applications/RetroArch.app"), cores: raCores, games: raGames)
+    let showcaseApps = InstalledAppsCatalog.discover(includeSystemApps: true)
+    let showcaseAppOrder = [
+      "com.apple.Safari", "com.google.Chrome", "com.valvesoftware.steam",
+      "com.colliderli.iina", "org.xbmc.kodi", "com.apple.TV",
+      "com.apple.Music", "com.apple.Photos", "com.apple.podcasts",
+      "com.apple.QuickTimePlayerX", "com.apple.AppStore", "com.apple.finder",
+      "com.apple.iBooksX", "com.apple.Chess", "com.apple.Home",
+      "com.apple.weather", "com.apple.systempreferences", "com.apple.Preview"
+    ]
+    let byBundleID = Dictionary(showcaseApps.map { ($0.bundleID.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+    let curatedApps = showcaseAppOrder.compactMap { byBundleID[$0.lowercased()] }
+    model.setDocumentationInstalledApps(curatedApps.isEmpty ? Array(showcaseApps.prefix(18)) : curatedApps)
 
     try renderPlaybackFrame(
       backdropURL: showcaseDir.appendingPathComponent(manifest.player.artwork),
@@ -304,8 +298,9 @@ import SwiftUI
     } else if plugin.id == "mtv.quark" {
       items = preparedQuark
       navCol = 3
-    } else if plugin.isMacNativeGamesPlugin {
-      items = preparedGames
+    } else if plugin.id == "mtv.retroarch" {
+      model.setDocumentationRetroArch(snapshot: preparedRetroArch)
+      items = preparedRetroArch.games.map { $0.toMediaItem() }
       navCol = 4
     } else {
       items = []
@@ -327,7 +322,7 @@ import SwiftUI
     }
 
     // Ensure full navigation tabs (including Quark & Games) are visible for showcase consistency
-    model.navigationTabs = [.home, .library, .bilibili, .quark, .games, .settings]
+    model.navigationTabs = [.home, .library, .bilibili, .quark, .retroarch, .extensions, .settings]
 
     // 1. Home screenshot (zh-CN or en)
     model.stopPlayback()
@@ -383,26 +378,23 @@ import SwiftUI
     UISmoke.capture(window, to: outputDirectory.appendingPathComponent("player.png"))
     model.stopPlayback()
 
-    // 6. Movie Detail Showcase screenshot (blurred backdrop + resume progress + action controls)
-    model.navigate(.library)
-    if let detailTarget = model.library.first(where: { $0.id.contains("xmen-dofp") }) ?? model.library.first {
-      model.detail = detailTarget
-      model.detailAction = 0
-      await settle(700)
-      UISmoke.capture(window, to: outputDirectory.appendingPathComponent("detail.png"))
-      model.detail = nil
+    // 6. RetroArch Showcase screenshot (classic PSP / PS1 / GBA / SNES boxarts + core badge + system tabs)
+    if let raPlugin = model.plugins.first(where: { $0.id == "mtv.retroarch" }) {
+      model.setDocumentationRetroArch(snapshot: preparedRetroArch)
+      model.presentDocumentationModule(raPlugin, items: preparedRetroArch.games.map { $0.toMediaItem() }, navColumn: 4)
+      await settle(750)
+      UISmoke.capture(window, to: outputDirectory.appendingPathComponent("retroarch.png"))
     }
 
-    // 7. MacNativeGames Showcase screenshot (6-column box-art wall)
-    if let gamesPlugin = model.plugins.first(where: { $0.isMacNativeGamesPlugin }) {
-      model.presentDocumentationModule(gamesPlugin, items: preparedGames, navColumn: 4)
-      await settle(750)
-      UISmoke.capture(window, to: outputDirectory.appendingPathComponent("games.png"))
-    }
+    // 7. All Installed Mac Apps & Extensions Tab screenshot
+    model.navigate(.extensions)
+    model.focus.select(row: 0, column: 5)
+    await settle(700)
+    UISmoke.capture(window, to: outputDirectory.appendingPathComponent("apps.png"))
 
     // 8. Settings Showcase screenshot
     model.navigate(.settings)
-    model.focus.select(row: 0, column: 5)
+    model.focus.select(row: 0, column: 6)
     await settle(650)
     UISmoke.capture(window, to: outputDirectory.appendingPathComponent("settings.png"))
   }

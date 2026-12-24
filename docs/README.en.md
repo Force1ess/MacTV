@@ -4,7 +4,7 @@
 
 [简体中文](../README.md) · English
 
-Browse your poster wall with a remote or trackpad, play movies from disks and cloud storage, watch Bilibili, and launch MacNativeGames and Steam Big Picture from the same big-screen home.
+Browse your poster wall with a remote or trackpad, play movies from disks and cloud storage, watch Bilibili, play retro games with RetroArch, launch Steam Big Picture, and open any installed Mac app from the couch.
 
 <table>
   <tr><th>Home</th><th>Poster wall</th></tr>
@@ -12,19 +12,19 @@ Browse your poster wall with a remote or trackpad, play movies from disks and cl
     <td width="50%"><img src="screenshots/home.en.jpg" alt="Home"></td>
     <td width="50%"><img src="screenshots/library.jpg" alt="Poster wall"></td>
   </tr>
-  <tr><th>Details</th><th>Playback</th></tr>
+  <tr><th>Playback</th><th>Bilibili</th></tr>
   <tr>
-    <td width="50%"><img src="screenshots/detail.jpg" alt="Details"></td>
     <td width="50%"><img src="screenshots/player.jpg" alt="Playback"></td>
-  </tr>
-  <tr><th>Bilibili</th><th>Quark Drive</th></tr>
-  <tr>
     <td width="50%"><img src="screenshots/bilibili.jpg" alt="Bilibili"></td>
-    <td width="50%"><img src="screenshots/quark.jpg" alt="Quark Drive"></td>
   </tr>
-  <tr><th>Native Games (MacNativeGames)</th><th>Settings</th></tr>
+  <tr><th>Quark Drive</th><th>RetroArch</th></tr>
   <tr>
-    <td width="50%"><img src="screenshots/games.jpg" alt="Native Games"></td>
+    <td width="50%"><img src="screenshots/quark.jpg" alt="Quark Drive"></td>
+    <td width="50%"><img src="screenshots/retroarch.jpg" alt="RetroArch"></td>
+  </tr>
+  <tr><th>Apps Launcher</th><th>Settings</th></tr>
+  <tr>
+    <td width="50%"><img src="screenshots/apps.jpg" alt="Apps Launcher"></td>
     <td width="50%"><img src="screenshots/settings.jpg" alt="Settings"></td>
   </tr>
 </table>
@@ -37,18 +37,19 @@ Browse your poster wall with a remote or trackpad, play movies from disks and cl
 - **Playback your way**: translucent Liquid Glass controls, up to 200% TV volume boost, audio/subtitle tracks, speed control, and remote blind seek/volume adjustments.
 - **Bilibili**: home, popular videos, rankings, activity, favorites, and Watch Later — with portrait video playback and remote item actions for Watch Later and Favorites.
 - **Quark Drive**: sign in by QR code or Chrome, browse folders, open photos, play original MKV/MP4 or transcoded streams, and move items to Quark's recycle bin.
-- **Native Games & Steam**: built-in Steam Big Picture; install the official [MacNativeGames](https://github.com/ly05010419/MacNativeGames) plugin from [MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) to auto-discover built native games and box art, launch directly with auto-return to MacTV, and open MNG Launcher.
+- **First-class RetroArch**: reads RetroArch playlists (`.lpl`), `Named_Boxarts` covers, and installed libretro cores (PPSSPP, SwanStation, mGBA, Snes9x, Dolphin, and more) with per-system filtering, custom ROM folders, fullscreen direct game launch, and automatic return to MacTV.
+- **Apps Hub & Steam**: built-in Steam Big Picture alongside a full **Apps** tab listing all installed macOS apps and native games with native icons and auto-return on exit.
 - **Designed for the couch**: directional navigation, consistent back controls, item context actions, customizable top navigation bar, on-screen keyboard with Chinese pinyin, and light/dark appearance.
 
 ## Get started
 
 1. Download MacTV and drag **MacTV.app** to Applications.
 2. Follow setup to add a movie folder or SMB share and choose your TV or speakers.
-3. Sign in to Bilibili or Quark, or start with your own movies and native games. A directional remote and a trackpad are recommended.
+3. Sign in to Bilibili or Quark, or launch your own movies, RetroArch games, and Mac apps. A directional remote and a trackpad are recommended.
 
 ## Extend and contribute
 
-[MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) provides the official **MacNativeGames plugin**, independent plugin SDK, and community extensions.
+[MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) provides the independent plugin SDK and community extensions.
 
 [Build a plugin](PLUGIN-DEVELOPMENT.md) · [Build from source](BUILDING.md) · [Contribute](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
