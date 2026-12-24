@@ -629,7 +629,7 @@ struct LibraryScanObservation: Codable {
     guard let parent = libraryPath.last else { return libraryCatalog.root }
     return libraryCatalog.displayedChildren(of: parent)
   }
-  var gridColumns: Int { section == .bilibili || (section == .library && !libraryPath.isEmpty) ? 4 : 6 }
+  var gridColumns: Int { (section == .bilibili && !isMacNativeGamesModule) || (section == .library && !libraryPath.isEmpty) ? 4 : 6 }
   var mediaRows: [[MediaItem]] {
     let items = visibleItems
     let columns = gridColumns

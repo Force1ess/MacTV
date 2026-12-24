@@ -45,6 +45,13 @@ import SwiftUI
       let folders: [QuarkFolder]
       let videos: [QuarkVideo]
     }
+    struct GameEntry: Decodable {
+      let id: String
+      let titleZh: String
+      let titleEn: String
+      let version: String
+      let artwork: String
+    }
     struct PlayerSpec: Decodable {
       let titleZh: String
       let titleEn: String
@@ -63,6 +70,7 @@ import SwiftUI
     let library: [LibraryEntry]
     let bilibili: [BilibiliEntry]
     let quark: QuarkSection
+    let games: [GameEntry]?
   }
 
   static var isActive: Bool {
@@ -74,6 +82,7 @@ import SwiftUI
   private static var loadedShowcaseDir: URL?
   private static var preparedBilibili: [MediaItem] = []
   private static var preparedQuark: [MediaItem] = []
+  private static var preparedGames: [MediaItem] = []
 
   static func locateShowcaseDirectory() -> URL? {
     let fm = FileManager.default
@@ -109,11 +118,12 @@ import SwiftUI
 
   static func prepare(_ model: AppModel) throws {
     guard isActive else { return }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("mactv-documentation-" + UUID().uuidString)
+    let useChinese = MetadataStore.prefersChinese
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("mactv-documentation-" + UUID().uuidString, isDirectory: true)
+      .appendingPathComponent(useChinese ? "客厅影音库" : "Living Room NAS", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     generatedRoot = root
-
-    let useChinese = MetadataStore.prefersChinese
     guard let showcaseDir = locateShowcaseDirectory(),
       let data = try? Data(contentsOf: showcaseDir.appendingPathComponent("manifest.json")),
       let manifest = try? JSONDecoder().decode(ShowcaseManifest.self, from: data)
@@ -239,6 +249,19 @@ import SwiftUI
       return MediaItem(id: video.id, title: video.title, subtitle: video.subtitle, overview: "", poster: artURL, source: "mtv.quark", kind: .video)
     })
     preparedQuark = quarkItems
+    preparedGames = (manifest.games ?? []).map { game in
+      let artURL = showcaseDir.appendingPathComponent(game.artwork).absoluteString
+      return MediaItem(
+        id: game.id,
+        title: useChinese ? game.titleZh : game.titleEn,
+        subtitle: "MacNativeGames · v\(game.version)",
+        overview: "",
+        poster: artURL,
+        source: "mtv.macnativegames",
+        reference: "/Applications/\(game.titleEn).app",
+        kind: .video
+      )
+    }
 
     try renderPlaybackFrame(
       backdropURL: showcaseDir.appendingPathComponent(manifest.player.artwork),
@@ -256,6 +279,9 @@ import SwiftUI
     } else if plugin.id == "mtv.quark" {
       items = preparedQuark
       navCol = 3
+    } else if plugin.id == "mtv.macnativegames" {
+      items = preparedGames
+      navCol = 4
     } else {
       items = []
       navCol = 0
@@ -275,8 +301,8 @@ import SwiftUI
       window.makeFirstResponder(nil)
     }
 
-    // Ensure full navigation tabs (including Quark) are visible for showcase consistency
-    model.navigationTabs = [.home, .library, .bilibili, .quark, .settings]
+    // Ensure full navigation tabs (including Quark & Games) are visible for showcase consistency
+    model.navigationTabs = [.home, .library, .bilibili, .quark, .games, .settings]
 
     // 1. Home screenshot (zh-CN or en)
     model.stopPlayback()
@@ -331,6 +357,29 @@ import SwiftUI
     await settle(700)
     UISmoke.capture(window, to: outputDirectory.appendingPathComponent("player.png"))
     model.stopPlayback()
+
+    // 6. Movie Detail Showcase screenshot (blurred backdrop + resume progress + action controls)
+    model.navigate(.library)
+    if let detailTarget = model.library.first(where: { $0.id.contains("xmen-dofp") }) ?? model.library.first {
+      model.detail = detailTarget
+      model.detailAction = 0
+      await settle(700)
+      UISmoke.capture(window, to: outputDirectory.appendingPathComponent("detail.png"))
+      model.detail = nil
+    }
+
+    // 7. MacNativeGames Showcase screenshot (6-column box-art wall)
+    if let gamesPlugin = model.plugins.first(where: { $0.id == "mtv.macnativegames" }) {
+      model.presentDocumentationModule(gamesPlugin, items: preparedGames, navColumn: 4)
+      await settle(750)
+      UISmoke.capture(window, to: outputDirectory.appendingPathComponent("games.png"))
+    }
+
+    // 8. Settings Showcase screenshot
+    model.navigate(.settings)
+    model.focus.select(row: 0, column: 5)
+    await settle(650)
+    UISmoke.capture(window, to: outputDirectory.appendingPathComponent("settings.png"))
   }
 
   private static func renderPlaybackFrame(backdropURL: URL, subtitle: String, to url: URL) throws {

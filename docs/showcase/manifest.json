@@ -306,5 +306,49 @@
         "artwork": "quark/dune-part-two.jpg"
       }
     ]
-  }
+  },
+  "games": [
+    {
+      "id": "org.macnativegames.totk",
+      "titleZh": "塞尔达传说：王国之泪",
+      "titleEn": "The Legend of Zelda: Tears of the Kingdom",
+      "version": "1.4.3",
+      "artwork": "games/totk.jpg"
+    },
+    {
+      "id": "org.macnativegames.botw",
+      "titleZh": "塞尔达传说：旷野之息",
+      "titleEn": "The Legend of Zelda: Breath of the Wild",
+      "version": "1.6.0",
+      "artwork": "games/botw.jpg"
+    },
+    {
+      "id": "org.macnativegames.odyssey",
+      "titleZh": "超级马力欧：奥德赛",
+      "titleEn": "Super Mario Odyssey",
+      "version": "1.3.0",
+      "artwork": "games/odyssey.jpg"
+    },
+    {
+      "id": "org.macnativegames.wonder",
+      "titleZh": "超级马力欧兄弟：惊奇",
+      "titleEn": "Super Mario Bros. Wonder",
+      "version": "1.0.1",
+      "artwork": "games/wonder.jpg"
+    },
+    {
+      "id": "org.macnativegames.acnh",
+      "titleZh": "集合啦！动物森友会",
+      "titleEn": "Animal Crossing: New Horizons",
+      "version": "2.0.6",
+      "artwork": "games/acnh.jpg"
+    },
+    {
+      "id": "org.macnativegames.mk8dx",
+      "titleZh": "马力欧卡丁车8 豪华版",
+      "titleEn": "Mario Kart 8 Deluxe",
+      "version": "3.0.3",
+      "artwork": "games/mk8dx.jpg"
+    }
+  ]
 }

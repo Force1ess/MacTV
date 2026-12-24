@@ -758,7 +758,7 @@ struct RootView: View {
     let cardWidth = max(
       130, (width - 128 - CGFloat(model.gridColumns - 1) * 24) / CGFloat(model.gridColumns))
     let landscape =
-      model.section == .bilibili || (model.section == .library && !model.libraryPath.isEmpty)
+      (model.section == .bilibili && !model.isMacNativeGamesModule) || (model.section == .library && !model.libraryPath.isEmpty)
     let showsGridHeader = model.section == .home
       || !model.search.isEmpty
       || (model.section == .library && (!model.libraryPath.isEmpty || model.libraryBrowseOptions.kind != .all || !model.filtered.isEmpty))
@@ -817,7 +817,7 @@ struct RootView: View {
             ) {
               VStack(alignment: .leading, spacing: 0) {
                 let isIconFolder = item.isFolder && item.poster == nil
-                let cardHeight = (model.activePlugin?.manifest.nativeLibraries?.contains("music") == true || model.isMacNativeGamesModule) && model.section == .bilibili ? cardWidth : (landscape ? max(100, cardWidth * 9 / 16) : max(200, cardWidth * 1.5))
+                let cardHeight = model.activePlugin?.manifest.nativeLibraries?.contains("music") == true && model.section == .bilibili ? cardWidth : (landscape ? max(100, cardWidth * 9 / 16) : max(200, cardWidth * 1.5))
                 Group {
                   if isIconFolder {
                     TVFolderArtwork(selected: cardSelected)

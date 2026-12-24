@@ -4,18 +4,28 @@
 
 [简体中文](../README.md) · English
 
-Browse your poster wall with a remote or trackpad, play movies from disks and cloud storage, watch Bilibili, and bring photos and Steam to the same big-screen home.
+Browse your poster wall with a remote or trackpad, play movies from disks and cloud storage, watch Bilibili, and launch MacNativeGames and Steam Big Picture from the same big-screen home.
 
 <table>
-  <tr><th>Poster wall</th><th>Bilibili</th></tr>
+  <tr><th>Home</th><th>Poster wall</th></tr>
   <tr>
+    <td width="50%"><img src="screenshots/home.en.jpg" alt="Home"></td>
     <td width="50%"><img src="screenshots/library.jpg" alt="Poster wall"></td>
-    <td width="50%"><img src="screenshots/bilibili.jpg" alt="Bilibili"></td>
   </tr>
-  <tr><th>Quark Drive</th><th>Playback</th></tr>
+  <tr><th>Details</th><th>Playback</th></tr>
   <tr>
-    <td width="50%"><img src="screenshots/quark.jpg" alt="Quark Drive"></td>
+    <td width="50%"><img src="screenshots/detail.jpg" alt="Details"></td>
     <td width="50%"><img src="screenshots/player.jpg" alt="Playback"></td>
+  </tr>
+  <tr><th>Bilibili</th><th>Quark Drive</th></tr>
+  <tr>
+    <td width="50%"><img src="screenshots/bilibili.jpg" alt="Bilibili"></td>
+    <td width="50%"><img src="screenshots/quark.jpg" alt="Quark Drive"></td>
+  </tr>
+  <tr><th>Native Games (MacNativeGames)</th><th>Settings</th></tr>
+  <tr>
+    <td width="50%"><img src="screenshots/games.jpg" alt="Native Games"></td>
+    <td width="50%"><img src="screenshots/settings.jpg" alt="Settings"></td>
   </tr>
 </table>
 
@@ -23,22 +33,22 @@ Browse your poster wall with a remote or trackpad, play movies from disks and cl
 
 ## Your content, one big-screen home
 
-- **A poster wall for your library**: add disks or SMB shares, organize movies and series, refresh artwork, and keep your watch progress.
-- **Playback your way**: choose audio tracks and subtitles, change speed, seek, and resume where you left off.
-- **Bilibili**: home, popular videos, rankings, activity, and favorites. Select a video to play, then choose quality from the playback controls.
-- **Quark Drive**: sign in by QR code or Chrome, browse folders, open photos, and play original movies with embedded subtitles.
-- **Designed for the couch**: directional navigation, consistent back controls, an on-screen keyboard with Chinese pinyin, and light/dark appearance.
-- **More living-room apps**: open Steam Big Picture, or add another plugin source.
+- **A poster wall for your library**: add disks or SMB shares, organize movies and series, refresh artwork, sort by last watched, and keep your watch progress.
+- **Playback your way**: translucent Liquid Glass controls, up to 200% TV volume boost, audio/subtitle tracks, speed control, and remote blind seek/volume adjustments.
+- **Bilibili**: home, popular videos, rankings, activity, favorites, and Watch Later — with portrait video playback and remote item actions for Watch Later and Favorites.
+- **Quark Drive**: sign in by QR code or Chrome, browse folders, open photos, play original MKV/MP4 or transcoded streams, and move items to Quark's recycle bin.
+- **Native Games & Steam**: built-in [MacNativeGames](https://github.com/ly05010419/MacNativeGames) integration (auto-discovers built games and box art, launches directly, returns to MacTV on exit, and opens MNG Launcher) alongside built-in Steam Big Picture.
+- **Designed for the couch**: directional navigation, consistent back controls, item context actions, customizable top navigation bar, on-screen keyboard with Chinese pinyin, and light/dark appearance.
 
 ## Get started
 
 1. Download MacTV and drag **MacTV.app** to Applications.
 2. Follow setup to add a movie folder or SMB share and choose your TV or speakers.
-3. Sign in to Bilibili or Quark, or start with your own movies. A directional remote and a trackpad are recommended.
+3. Sign in to Bilibili or Quark, or start with your own movies and native games. A directional remote and a trackpad are recommended.
 
 ## Extend and contribute
 
-[MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) provides Steam Big Picture and the independent plugin SDK.
+[MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) provides the independent plugin SDK and community extensions.
 
 [Build a plugin](PLUGIN-DEVELOPMENT.md) · [Build from source](BUILDING.md) · [Contribute](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
