@@ -178,7 +178,7 @@ struct MarqueeText: View {
       let travel = overflow + 14
       let duration = max(1.6, Double(travel) / 42.0)
       while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(2))
+        try? await Task.sleep(for: .seconds(1))
         guard !Task.isCancelled else { break }
         withAnimation(.linear(duration: duration)) {
           offsetX = -travel
