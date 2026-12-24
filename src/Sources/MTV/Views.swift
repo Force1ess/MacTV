@@ -400,6 +400,7 @@ struct RootView: View {
         if model.navigationCustomizationVisible { TVNavigationPanel(model: model) }
         if model.pluginManager.isPresented { PluginManagerPanel(controller: model.pluginManager) }
         if model.pluginFolders.isPresented { LocalFolderPanel(controller: model.pluginFolders) }
+        if model.gameFolders.isPresented { LocalFolderPanel(controller: model.gameFolders) }
         if model.metadata.isPresented { MetadataPanel(controller: model.metadata) }
         if model.automaticMetadata.isPresented {
           AutomaticMetadataPanel(controller: model.automaticMetadata)
@@ -616,6 +617,17 @@ struct RootView: View {
         symbol: !model.modulePath.isEmpty ? "arrow.uturn.backward" : model.moduleSupportsSearch ? "magnifyingglass" : "arrow.clockwise", column: 0) {
         model.modulePrimaryAction()
       }
+      if model.isMacNativeGamesModule {
+        moduleUtility(L("刷新"), symbol: "arrow.clockwise", column: 1) {
+          model.loadMacNativeGames(query: model.search)
+        }
+        moduleUtility(L("添加目录"), symbol: "folder.badge.plus", column: 2) {
+          model.presentMacNativeGamesFolderPicker()
+        }
+        moduleUtility("MNG Launcher", symbol: "wrench.and.screwdriver", column: 3) {
+          model.openMacNativeGamesLauncher()
+        }
+      }
       if model.moduleSupportsLookup {
         moduleUtility(L("视频号"), symbol: "link", column: model.moduleLookupColumn) {
           model.showModuleLookup()
@@ -655,6 +667,9 @@ struct RootView: View {
             Text(model.moduleLocationTitle).font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
           } else if let plugin = model.activePlugin, let icon = BrandIcon.image(for: plugin) {
             Image(nsImage: icon).resizable().scaledToFit().frame(width: 28, height: 28).clipShape(RoundedRectangle(cornerRadius: 7))
+            Text(model.moduleTitle).font(.system(size: 22, weight: .bold))
+          } else if model.isMacNativeGamesModule {
+            Image(systemName: "gamecontroller.fill").font(.system(size: 22, weight: .semibold)).foregroundStyle(.blue)
             Text(model.moduleTitle).font(.system(size: 22, weight: .bold))
           }
           Spacer(minLength: 16)
@@ -769,11 +784,21 @@ struct RootView: View {
         }
       }
       if model.filtered.isEmpty, !model.loading, model.section != .bilibili || model.moduleLoadFailure == nil {
-        ContentUnavailableView(
-          model.moduleNeedsLogin && model.section == .bilibili
-            ? L("登录\(model.moduleTitle)") : LT(model.section == .library && model.libraryPath.isEmpty && !model.libraryCatalog.root.isEmpty ? "当前分类没有匹配内容" : (model.search.isEmpty ? "还没有内容" : "没有匹配的影片")),
-          systemImage: model.moduleNeedsLogin && model.section == .bilibili ? "qrcode" : "film")
-          .frame(maxWidth: .infinity, minHeight: 300)
+        if model.isMacNativeGamesModule {
+          ContentUnavailableView(
+            model.search.isEmpty ? L("未发现已构建的 MacNativeGames 游戏") : L("没有匹配的游戏"),
+            systemImage: "gamecontroller",
+            description: Text(model.search.isEmpty
+              ? L("自动扫描 /Applications、~/Applications 与 MNG Launcher 记录；若游戏存放在其他目录，请点右上角「添加目录」或打开 MNG Launcher。")
+              : L("换个关键词再试试。"))
+          ).frame(maxWidth: .infinity, minHeight: 300)
+        } else {
+          ContentUnavailableView(
+            model.moduleNeedsLogin && model.section == .bilibili
+              ? L("登录\(model.moduleTitle)") : LT(model.section == .library && model.libraryPath.isEmpty && !model.libraryCatalog.root.isEmpty ? "当前分类没有匹配内容" : (model.search.isEmpty ? "还没有内容" : "没有匹配的影片")),
+            systemImage: model.moduleNeedsLogin && model.section == .bilibili ? "qrcode" : "film")
+            .frame(maxWidth: .infinity, minHeight: 300)
+        }
       }
       LazyVStack(alignment: .leading, spacing: 30) {
       ForEach(Array(model.mediaRows.enumerated()), id: \.offset) { row, items in
@@ -792,7 +817,7 @@ struct RootView: View {
             ) {
               VStack(alignment: .leading, spacing: 0) {
                 let isIconFolder = item.isFolder && item.poster == nil
-                let cardHeight = model.activePlugin?.manifest.nativeLibraries?.contains("music") == true && model.section == .bilibili ? cardWidth : (landscape ? max(100, cardWidth * 9 / 16) : max(200, cardWidth * 1.5))
+                let cardHeight = (model.activePlugin?.manifest.nativeLibraries?.contains("music") == true || model.isMacNativeGamesModule) && model.section == .bilibili ? cardWidth : (landscape ? max(100, cardWidth * 9 / 16) : max(200, cardWidth * 1.5))
                 Group {
                   if isIconFolder {
                     TVFolderArtwork(selected: cardSelected)
@@ -810,7 +835,7 @@ struct RootView: View {
                         Image(systemName: "tv").font(.system(size: 40, weight: .light))
                           .foregroundStyle(.white.opacity(0.35))
                       } else {
-                        Artwork(address: singleEpisode?.poster ?? item.poster, placeholder: item.kind == .photo ? "photo" : item.kind == .audio ? "music.note" : "film",
+                        Artwork(address: singleEpisode?.poster ?? item.poster, placeholder: item.source == "mtv.macnativegames" ? "gamecontroller.fill" : item.kind == .photo ? "photo" : item.kind == .audio ? "music.note" : "film",
                           videoURL: videoItem.source == "local" && videoItem.localMetadata?.sourceReachable != false ? videoItem.url.flatMap(URL.init(string:)) : nil)
                       }
                     }.frame(height: cardHeight)

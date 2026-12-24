@@ -189,4 +189,85 @@ import MTVCore
       }
     }
   }
+
+  /// Launches a standalone native macOS game (.app) such as a MacNativeGames build and
+  /// automatically brings MacTV back to the foreground once the game quits.
+  func launchNativeGame(at appURL: URL, bundleID: String, title: String, pluginID: String = "mtv.macnativegames") {
+    guard FileManager.default.fileExists(atPath: appURL.path) else {
+      phase = "not-installed"
+      message = L("未找到游戏应用「\(title)」，请点击刷新或检查游戏目录。")
+      onIssue?(message)
+      return
+    }
+    observation?.cancel(); generation = UUID(); let attempt = generation
+    self.pluginID = pluginID; message = ""
+    selectedBundleID = bundleID.isEmpty ? nil : bundleID
+    selectedLaunch = nil
+    presentationRequest = "none"
+    observedWindowID = nil
+    phase = "launching"
+
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.activates = true
+    NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { [weak self] runningApp, error in
+      Task { @MainActor in
+        guard let self, self.generation == attempt else { return }
+        if let error {
+          self.phase = "launch-failed"
+          self.message = L("无法启动「\(title)」：") + error.localizedDescription
+          self.onIssue?(self.message)
+          return
+        }
+        self.watchNativeGame(runningApp: runningApp, appURL: appURL, bundleID: bundleID, attempt: attempt)
+      }
+    }
+  }
+
+  private func watchNativeGame(runningApp: NSRunningApplication?, appURL: URL, bundleID: String, attempt: UUID) {
+    phase = "active"
+    let canonicalPath = appURL.resolvingSymlinksInPath().standardizedFileURL.path
+    observation = Task { [weak self] in
+      var lastSelectedFront = true
+      let started = ProcessInfo.processInfo.systemUptime
+      var sawRunning = runningApp != nil
+      while !Task.isCancelled {
+        guard let self, self.generation == attempt else { return }
+        let matchedApps = NSWorkspace.shared.runningApplications.filter { app in
+          if let runningApp, app.processIdentifier == runningApp.processIdentifier { return !app.isTerminated }
+          if !bundleID.isEmpty, app.bundleIdentifier == bundleID { return !app.isTerminated }
+          if let url = app.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path, url == canonicalPath {
+            return !app.isTerminated
+          }
+          return false
+        }
+        if !matchedApps.isEmpty {
+          sawRunning = true
+          if let front = NSWorkspace.shared.frontmostApplication {
+            let pids = Set(matchedApps.map(\.processIdentifier))
+            lastSelectedFront = pids.contains(front.processIdentifier) || front.processIdentifier == getpid()
+          }
+          do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+          continue
+        }
+        if !sawRunning && ProcessInfo.processInfo.systemUptime - started < 6 {
+          do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+          continue
+        }
+        let hostFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+        if LauncherReturnPolicy.shouldActivate(
+          applicationRunning: false,
+          selectedApplicationFront: false,
+          hostFront: hostFront,
+          lastSelectedApplicationFront: lastSelectedFront
+        ) {
+          NSApp.activate(ignoringOtherApps: true)
+          NSApp.windows.first(where: { $0.identifier?.rawValue == "MTVMainWindow" })?.makeKeyAndOrderFront(nil)
+          self.phase = "returned"
+        } else {
+          self.phase = "ended-in-background"
+        }
+        return
+      }
+    }
+  }
 }

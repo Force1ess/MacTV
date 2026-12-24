@@ -19,11 +19,26 @@ import MTVCore
 
   static func image(for plugin: PluginRecord) -> NSImage? {
     if let bundled = bundledImages[plugin.id] { return bundled }
-    guard let bundleID = plugin.manifest.applicationLaunch?.bundleID, !bundleID.isEmpty else { return nil }
+    let targetBundleID: String?
+    if let launchID = plugin.manifest.applicationLaunch?.bundleID, !launchID.isEmpty {
+      targetBundleID = launchID
+    } else if plugin.id == "mtv.macnativegames" {
+      targetBundleID = MacNativeGamesCatalog.launcherBundleID
+    } else {
+      targetBundleID = nil
+    }
+    guard let bundleID = targetBundleID else { return nil }
     if let cached = appIconCache[bundleID] { return cached }
-    guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
-    let icon = NSWorkspace.shared.icon(forFile: appURL.path)
-    appIconCache[bundleID] = icon
-    return icon
+    if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+      let icon = NSWorkspace.shared.icon(forFile: appURL.path)
+      appIconCache[bundleID] = icon
+      return icon
+    }
+    if plugin.id == "mtv.macnativegames", let launcherURL = MacNativeGamesCatalog.discoverLauncherApp() {
+      let icon = NSWorkspace.shared.icon(forFile: launcherURL.path)
+      appIconCache[bundleID] = icon
+      return icon
+    }
+    return nil
   }
 }

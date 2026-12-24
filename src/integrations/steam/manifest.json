@@ -1,0 +1,37 @@
+{
+  "id": "mtv.steam",
+  "name": "Steam",
+  "localizedNames": {
+    "en": "Steam",
+    "zh-Hans": "Steam"
+  },
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "plugin.js",
+  "domains": [],
+  "capabilities": [
+    "browse",
+    "launch"
+  ],
+  "applicationLaunch": {
+    "bundleID": "com.valvesoftware.steam",
+    "url": "steam://open/bigpicture",
+    "readyWhen": "visible-window",
+    "returnWhen": "matched-window-closes",
+    "preferredPresentation": "fullscreen",
+    "windowTitles": [
+      "Steam Big Picture Mode"
+    ],
+    "instructions": {
+      "en": "Open Steam Big Picture. MacTV returns when its window closes; Accessibility access is used to observe this window.",
+      "zh-Hans": "打开 Steam 大屏模式；关闭大屏窗口后自动返回 MacTV。观察窗口需要辅助功能权限。"
+    }
+  },
+  "presentation": {
+    "symbol": "gamecontroller.fill",
+    "tint": "indigo",
+    "summary": "启动 Steam 大屏模式，退出后自动返回 MacTV",
+    "availability": "preview",
+    "showOnHome": true
+  }
+}

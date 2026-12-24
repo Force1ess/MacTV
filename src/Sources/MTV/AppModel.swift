@@ -61,8 +61,11 @@ struct LibraryScanObservation: Codable {
   let savedSources = SavedSourcesController()
   let pluginManager = PluginManagerController()
   let pluginFolders = LocalFolderController()
+  let gameFolders = LocalFolderController()
   private var pluginManagerSubscription: AnyCancellable?
   private var pluginFolderSubscription: AnyCancellable?
+  private var gameFolderSubscription: AnyCancellable?
+  @Published private(set) var macNativeGames: [MacNativeGame] = []
   private var pluginCatalogGeneration = UUID()
   let libraryOverview = LibraryOverviewController()
   let libraryBrowser = LibraryBrowseController()
@@ -270,7 +273,8 @@ struct LibraryScanObservation: Codable {
   @Published var activePlugin: PluginRecord?
   @Published var bilibiliChannel: BilibiliChannel = .home
   var hasBilibiliTabs: Bool { section == .bilibili && activePlugin?.id == "mtv.bilibili" }
-  var hasModuleSubnavigation: Bool { hasBilibiliTabs || (section == .bilibili && activePlugin?.id == "mtv.quark") }
+  var isMacNativeGamesModule: Bool { section == .bilibili && activePlugin?.id == "mtv.macnativegames" }
+  var hasModuleSubnavigation: Bool { hasBilibiliTabs || (section == .bilibili && (activePlugin?.id == "mtv.quark" || activePlugin?.id == "mtv.macnativegames")) }
   var moduleToolbarRow: Int { 1 }
   let bilibiliChannelRow = 2
   @Published var moduleNextPage: String?
@@ -697,6 +701,13 @@ struct LibraryScanObservation: Codable {
     pluginFolders.onSelect = { [weak self] directory in self?.pluginManager.prepare(directory) }
     pluginFolders.onAddress = { [weak self] in self?.showPluginPath() }
     pluginFolders.onSystemPicker = { [weak self] in self?.choosePluginUsingSystemPanel() }
+    gameFolderSubscription = gameFolders.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    gameFolders.title = "选择 MacNativeGames 游戏目录"
+    gameFolders.shortcutTitle = "应用程序"
+    gameFolders.shortcutURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+    gameFolders.onSelect = { [weak self] directory in self?.addMacNativeGamesFolder(directory) }
+    gameFolders.onAddress = { [weak self] in self?.showLocalPath() }
+    gameFolders.onSystemPicker = { [weak self] in self?.chooseMacNativeGamesFolderUsingSystemPanel() }
     pluginManager.onAdd = { [weak self] in
       guard let self else { return }; self.pluginFolders.present(at: self.pluginFolders.shortcutURL)
     }
@@ -1133,7 +1144,12 @@ struct LibraryScanObservation: Codable {
       }
       let installed = try await PluginClient.packages.catalog(developerMode: developer)
       guard pluginCatalogGeneration == attempt else { return }
-      plugins = (bundled.plugins + installed.plugins).filter { $0.id != "community.gallery" }
+      let hasBuiltInSteam = bundled.plugins.contains { $0.id == "mtv.steam" }
+      plugins = (bundled.plugins + installed.plugins).filter { plugin in
+        if plugin.id == "community.gallery" { return false }
+        if hasBuiltInSteam && plugin.id == "community.steam" { return false }
+        return true
+      }
       pluginIssues = bundled.issues + installed.issues
       if let id = activePlugin?.id { activePlugin = plugins.first { $0.id == id } }
       rebuildFocus()
@@ -1342,7 +1358,7 @@ struct LibraryScanObservation: Codable {
     case .library: focus.rows = [5, 3 + (needsSMBReconnect ? 1 : 0)] + mediaRows.map(\.count)
     case .bilibili:
       var rows: [Int] = [5]
-      let actionColumns: Int = (activePlugin?.manifest.authentication == nil ? 1 : 2) + (moduleSupportsLookup ? 1 : 0)
+      let actionColumns: Int = isMacNativeGamesModule ? 4 : ((activePlugin?.manifest.authentication == nil ? 1 : 2) + (moduleSupportsLookup ? 1 : 0))
       rows.append(actionColumns)
       if hasBilibiliTabs { rows.append(BilibiliChannel.allCases.count) }
       rows.append(contentsOf: mediaRows.map(\.count))
@@ -1555,6 +1571,9 @@ struct LibraryScanObservation: Codable {
       case .quark:
         guard let plugin = plugins.first(where: { $0.id == "mtv.quark" && $0.isAvailable }) else { return }
         openModule(plugin)
+      case .games:
+        guard let plugin = plugins.first(where: { $0.id == "mtv.macnativegames" && $0.isAvailable }) else { return }
+        openModule(plugin)
       case .extensions: navigate(.extensions)
       case .settings: navigate(.settings)
       }
@@ -1621,7 +1640,7 @@ struct LibraryScanObservation: Codable {
     login.close(reload: false)
     metadata.close()
     automaticMetadata.close()
-    localFolders.close()
+    localFolders.close(); gameFolders.close()
     playbackRequestID = UUID()
     if value == .bilibili {
       guard let plugin = plugins.first(where: { $0.id == "mtv.bilibili" }) else {
@@ -1696,6 +1715,10 @@ struct LibraryScanObservation: Codable {
     guard let plugin = activePlugin else { return }
     if DocumentationPreview.isActive {
       DocumentationPreview.applyInteractiveModule(plugin, to: self)
+      return
+    }
+    if plugin.id == "mtv.macnativegames" {
+      loadMacNativeGames(query: action == "search" ? (input["query"] ?? search) : search)
       return
     }
     var input = input
@@ -1846,6 +1869,7 @@ struct LibraryScanObservation: Codable {
     } catch { notice = error.localizedDescription }
   }
   func activateCard(_ item: MediaItem) {
+    if item.source == "mtv.macnativegames" { launchMacNativeGame(item); return }
     if item.kind == .photo || item.kind == .audio { openNativeMedia(item); return }
     if var episode = libraryCatalog.singlePlayableEpisode(of: item) {
       episode.title = item.title
@@ -1949,6 +1973,13 @@ struct LibraryScanObservation: Codable {
     return visibleItems[index]
   }
   func itemActionOptions(for item: MediaItem) -> [ItemActionOption] {
+    if item.source == "mtv.macnativegames" {
+      return [
+        ItemActionOption(id: "mng-launch", title: L("启动游戏"), subtitle: L("退出游戏后自动返回 MacTV"), symbol: "play.fill", kind: .launchNativeGame),
+        ItemActionOption(id: "mng-reveal", title: L("在访达中显示"), symbol: "folder", kind: .revealInFinder),
+        ItemActionOption(id: "mng-launcher", title: L("打开 MNG Launcher"), subtitle: L("管理游戏构建、Mod 与存档"), symbol: "wrench.and.screwdriver", kind: .openMNGLauncher)
+      ]
+    }
     let target = libraryCatalog.singlePlayableEpisode(of: item) ?? item
     var options: [ItemActionOption] = []
     let cwID = continueWatching.entries.first(where: {
@@ -2114,6 +2145,17 @@ struct LibraryScanObservation: Codable {
       }
     case .localTrash:
       trashLocalItem(item, target: target)
+    case .launchNativeGame:
+      itemActions.close()
+      launchMacNativeGame(item)
+    case .revealInFinder:
+      itemActions.close()
+      if let path = item.reference {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+      }
+    case .openMNGLauncher:
+      itemActions.close()
+      openMacNativeGamesLauncher()
     }
   }
   private struct PluginManageResponse: Decodable {
@@ -2217,6 +2259,80 @@ struct LibraryScanObservation: Codable {
       itemActions.setBusy(false, error: L("移至废纸篓失败：") + error.localizedDescription)
     }
   }
+  func loadMacNativeGames(query: String = "") {
+    loadTask?.cancel()
+    moduleLoadFailure = nil
+    moduleNeedsLogin = false
+    moduleNextPage = nil
+    loading = true
+    let customFolders = CommandLine.arguments.contains("--ui-smoke") ? [] : MacNativeGamesCatalog.loadCustomFolders()
+    let prefersChinese = MetadataStore.prefersChinese
+    let generation = UUID()
+    moduleGeneration = generation
+    loadTask = Task {
+      let discovered = await Task.detached(priority: .userInitiated) {
+        MacNativeGamesCatalog.discover(customFolders: customFolders, prefersChinese: prefersChinese)
+      }.value
+      guard !Task.isCancelled, moduleGeneration == generation else { return }
+      macNativeGames = discovered
+      let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+      let matched = trimmed.isEmpty ? discovered : discovered.filter { game in
+        game.title.localizedCaseInsensitiveContains(trimmed)
+          || game.bundleID.localizedCaseInsensitiveContains(trimmed)
+          || (game.gameKey?.localizedCaseInsensitiveContains(trimmed) == true)
+      }
+      online = matched.map { $0.toMediaItem() }
+      loading = false
+      rebuildFocus()
+    }
+  }
+  func launchMacNativeGame(_ item: MediaItem) {
+    guard let path = item.reference, !path.isEmpty else {
+      notice = L("无法定位游戏应用路径，请刷新后重试。")
+      return
+    }
+    let game = macNativeGames.first { $0.appPath == path || $0.id == item.id }
+    externalApp.launchNativeGame(
+      at: URL(fileURLWithPath: path),
+      bundleID: game?.bundleID ?? item.id,
+      title: item.title)
+  }
+  func openMacNativeGamesLauncher() {
+    let customFolders = MacNativeGamesCatalog.loadCustomFolders()
+    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: MacNativeGamesCatalog.launcherBundleID)
+      ?? MacNativeGamesCatalog.discoverLauncherApp(customFolders: customFolders)
+    {
+      externalApp.launchNativeGame(
+        at: url,
+        bundleID: MacNativeGamesCatalog.launcherBundleID,
+        title: "MNG Launcher")
+    } else {
+      notice = L("本机尚未安装 MNG Launcher。可从 GitHub（ly05010419/MacNativeGames）下载安装，或直接点击「添加目录」导入已构建的游戏 .app。")
+    }
+  }
+  func presentMacNativeGamesFolderPicker() {
+    let start = MacNativeGamesCatalog.loadCustomFolders().last.map { URL(fileURLWithPath: $0, isDirectory: true) }
+      ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
+    gameFolders.present(at: start)
+  }
+  func addMacNativeGamesFolder(_ directory: URL) {
+    MacNativeGamesCatalog.addCustomFolder(directory.path)
+    gameFolders.close()
+    showToast(L("已添加游戏目录：") + directory.lastPathComponent)
+    if isMacNativeGamesModule { loadMacNativeGames(query: search) }
+  }
+  private func chooseMacNativeGamesFolderUsingSystemPanel() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.allowsMultipleSelection = false
+    panel.prompt = L("选择目录")
+    panel.message = L("选择存放 MacNativeGames 游戏 .app 的目录")
+    if panel.runModal() == .OK, let url = panel.url {
+      addMacNativeGamesFolder(url)
+    }
+  }
+
   func openCollection(_ item: MediaItem) {
     guard canOpenCollection(item), let reference = item.collectionReference else { return }
     playbackRequestID = UUID()
@@ -2749,6 +2865,18 @@ struct LibraryScanObservation: Codable {
       }
       return
     }
+    if gameFolders.isPresented && !keyboardVisible {
+      switch action {
+      case .up: gameFolders.move(-1)
+      case .down: gameFolders.move(1)
+      case .left: gameFolders.moveColumn(-1)
+      case .right: gameFolders.moveColumn(1)
+      case .select: gameFolders.activate()
+      case .back, .home: gameFolders.close()
+      default: break
+      }
+      return
+    }
     if pluginFolders.isPresented && !keyboardVisible {
       switch action {
       case .up: pluginFolders.move(-1)
@@ -3174,6 +3302,15 @@ struct LibraryScanObservation: Codable {
     }
     if hasBilibiliTabs, row == bilibiliChannelRow { selectBilibiliChannel(at: col); return }
     if row == (section == .bilibili ? moduleToolbarRow : 1) {
+      if isMacNativeGamesModule {
+        switch col {
+        case 1: loadMacNativeGames(query: search)
+        case 2: presentMacNativeGamesFolderPicker()
+        case 3: openMacNativeGamesLauncher()
+        default: modulePrimaryAction()
+        }
+        return
+      }
       if section == .bilibili, moduleSupportsLookup, col == moduleLookupColumn { showModuleLookup(); return }
       if section == .library, libraryPath.isEmpty, col == savedSourcesColumn { presentSavedSources(); return }
       if section == .library, libraryPath.isEmpty, col == libraryBrowseColumn { presentLibraryBrowse(); return }
@@ -4188,7 +4325,7 @@ struct LibraryScanObservation: Codable {
     sourceNeedsSetup = false
     sourceSetup.close()
     savedSources.close()
-    pluginManager.close(); pluginFolders.close()
+    pluginManager.close(); pluginFolders.close(); gameFolders.close()
     libraryOverview.close()
     libraryBrowser.close()
     libraryScanID = UUID()
