@@ -116,4 +116,48 @@ struct MacNativeGamesCatalogTests {
     MacNativeGamesCatalog.removeCustomFolder("/tmp/MNGGames", defaults: defaults)
     #expect(MacNativeGamesCatalog.loadCustomFolders(defaults: defaults).isEmpty)
   }
+
+  @Test func nativeLibraryMacNativeGamesManifestValidatesAndNormalizes() throws {
+    let manifestJSON = Data(#"""
+    {
+      "id": "community.macnativegames",
+      "name": "MacNativeGames",
+      "localizedNames": {"en": "Native Games", "zh-Hans": "原生游戏"},
+      "version": "0.1.0",
+      "apiVersion": 2,
+      "entry": "plugin.js",
+      "domains": [],
+      "capabilities": ["browse", "search", "library"],
+      "nativeLibraries": ["macnativegames"],
+      "presentation": {"symbol": "gamecontroller.fill", "tint": "blue", "showOnHome": true}
+    }
+    """#.utf8)
+    let manifest = try JSONDecoder().decode(PluginManifest.self, from: manifestJSON)
+    try manifest.validate()
+
+    // NativeLibrary responds cleanly to declared macnativegames service without leaking local paths
+    let data = try NativeLibrary.shared.request(
+      pluginID: manifest.id,
+      services: manifest.nativeLibraries ?? [],
+      service: "macnativegames",
+      input: ["query": ""]
+    )
+    let page = try JSONDecoder().decode(PluginPage.self, from: data)
+    let normalized = try PluginContentValidator.normalize(page.items, manifest: manifest)
+    for item in normalized {
+      #expect(item.url == nil)
+      #expect(item.poster == nil)
+      #expect(item.source == manifest.id)
+    }
+
+    // Undeclared plugin cannot access macnativegames native library
+    #expect(throws: (any Error).self) {
+      _ = try NativeLibrary.shared.request(
+        pluginID: "untrusted.plugin",
+        services: ["music"],
+        service: "macnativegames",
+        input: [:]
+      )
+    }
+  }
 }

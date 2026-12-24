@@ -22,7 +22,7 @@ import MTVCore
     let targetBundleID: String?
     if let launchID = plugin.manifest.applicationLaunch?.bundleID, !launchID.isEmpty {
       targetBundleID = launchID
-    } else if plugin.id == "mtv.macnativegames" {
+    } else if plugin.isMacNativeGamesPlugin {
       targetBundleID = MacNativeGamesCatalog.launcherBundleID
     } else {
       targetBundleID = nil
@@ -34,7 +34,7 @@ import MTVCore
       appIconCache[bundleID] = icon
       return icon
     }
-    if plugin.id == "mtv.macnativegames", let launcherURL = MacNativeGamesCatalog.discoverLauncherApp() {
+    if plugin.isMacNativeGamesPlugin, let launcherURL = MacNativeGamesCatalog.discoverLauncherApp() {
       let icon = NSWorkspace.shared.icon(forFile: launcherURL.path)
       appIconCache[bundleID] = icon
       return icon

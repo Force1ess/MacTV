@@ -273,8 +273,11 @@ struct LibraryScanObservation: Codable {
   @Published var activePlugin: PluginRecord?
   @Published var bilibiliChannel: BilibiliChannel = .home
   var hasBilibiliTabs: Bool { section == .bilibili && activePlugin?.id == "mtv.bilibili" }
-  var isMacNativeGamesModule: Bool { section == .bilibili && activePlugin?.id == "mtv.macnativegames" }
-  var hasModuleSubnavigation: Bool { hasBilibiliTabs || (section == .bilibili && (activePlugin?.id == "mtv.quark" || activePlugin?.id == "mtv.macnativegames")) }
+  var isMacNativeGamesModule: Bool { section == .bilibili && activePlugin?.isMacNativeGamesPlugin == true }
+  var hasModuleSubnavigation: Bool { hasBilibiliTabs || (section == .bilibili && (activePlugin?.id == "mtv.quark" || activePlugin?.isMacNativeGamesPlugin == true)) }
+  func isMacNativeGamesItem(_ item: MediaItem) -> Bool {
+    plugins.first(where: { $0.id == item.source })?.isMacNativeGamesPlugin == true || item.source == "community.macnativegames"
+  }
   var moduleToolbarRow: Int { 1 }
   let bilibiliChannelRow = 2
   @Published var moduleNextPage: String?
@@ -1572,7 +1575,7 @@ struct LibraryScanObservation: Codable {
         guard let plugin = plugins.first(where: { $0.id == "mtv.quark" && $0.isAvailable }) else { return }
         openModule(plugin)
       case .games:
-        guard let plugin = plugins.first(where: { $0.id == "mtv.macnativegames" && $0.isAvailable }) else { return }
+        guard let plugin = plugins.first(where: { $0.isMacNativeGamesPlugin && $0.isAvailable }) else { return }
         openModule(plugin)
       case .extensions: navigate(.extensions)
       case .settings: navigate(.settings)
@@ -1717,10 +1720,7 @@ struct LibraryScanObservation: Codable {
       DocumentationPreview.applyInteractiveModule(plugin, to: self)
       return
     }
-    if plugin.id == "mtv.macnativegames" {
-      loadMacNativeGames(query: action == "search" ? (input["query"] ?? search) : search)
-      return
-    }
+
     var input = input
     if plugin.id == "mtv.bilibili", action == "browse" { input["channel"] = bilibiliChannel.rawValue }
     if let reference = modulePath.last?.reference { input["folder"] = reference }
@@ -1869,7 +1869,7 @@ struct LibraryScanObservation: Codable {
     } catch { notice = error.localizedDescription }
   }
   func activateCard(_ item: MediaItem) {
-    if item.source == "mtv.macnativegames" { launchMacNativeGame(item); return }
+    if isMacNativeGamesItem(item) { launchMacNativeGame(item); return }
     if item.kind == .photo || item.kind == .audio { openNativeMedia(item); return }
     if var episode = libraryCatalog.singlePlayableEpisode(of: item) {
       episode.title = item.title
@@ -1973,7 +1973,7 @@ struct LibraryScanObservation: Codable {
     return visibleItems[index]
   }
   func itemActionOptions(for item: MediaItem) -> [ItemActionOption] {
-    if item.source == "mtv.macnativegames" {
+    if isMacNativeGamesItem(item) {
       return [
         ItemActionOption(id: "mng-launch", title: L("启动游戏"), subtitle: L("退出游戏后自动返回 MacTV"), symbol: "play.fill", kind: .launchNativeGame),
         ItemActionOption(id: "mng-reveal", title: L("在访达中显示"), symbol: "folder", kind: .revealInFinder),
@@ -2150,7 +2150,7 @@ struct LibraryScanObservation: Codable {
       launchMacNativeGame(item)
     case .revealInFinder:
       itemActions.close()
-      if let path = item.reference {
+      if let path = macNativeGameAppPath(for: item) {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
       }
     case .openMNGLauncher:
@@ -2260,42 +2260,39 @@ struct LibraryScanObservation: Codable {
     }
   }
   func loadMacNativeGames(query: String = "") {
-    loadTask?.cancel()
-    moduleLoadFailure = nil
-    moduleNeedsLogin = false
-    moduleNextPage = nil
-    loading = true
-    let customFolders = CommandLine.arguments.contains("--ui-smoke") ? [] : MacNativeGamesCatalog.loadCustomFolders()
-    let prefersChinese = MetadataStore.prefersChinese
-    let generation = UUID()
-    moduleGeneration = generation
-    loadTask = Task {
-      let discovered = await Task.detached(priority: .userInitiated) {
-        MacNativeGamesCatalog.discover(customFolders: customFolders, prefersChinese: prefersChinese)
-      }.value
-      guard !Task.isCancelled, moduleGeneration == generation else { return }
-      macNativeGames = discovered
-      let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-      let matched = trimmed.isEmpty ? discovered : discovered.filter { game in
-        game.title.localizedCaseInsensitiveContains(trimmed)
-          || game.bundleID.localizedCaseInsensitiveContains(trimmed)
-          || (game.gameKey?.localizedCaseInsensitiveContains(trimmed) == true)
-      }
-      online = matched.map { $0.toMediaItem() }
-      loading = false
-      rebuildFocus()
+    loadModule(action: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "browse" : "search",
+               input: ["query": query])
+  }
+  func macNativeGameAppPath(for item: MediaItem) -> String? {
+    let ref = item.reference ?? item.id
+    if let game = NativeLibrary.shared.macNativeGame(pluginID: item.source, reference: ref) {
+      return game.appPath
     }
+    if let ref = item.reference, ref.hasPrefix("/"), ref.lowercased().hasSuffix(".app") {
+      return ref
+    }
+    return nil
+  }
+  func macNativeGamePoster(for item: MediaItem) -> String? {
+    if let poster = item.poster { return poster }
+    let ref = item.reference ?? item.id
+    guard let coverPath = NativeLibrary.shared.macNativeGame(pluginID: item.source, reference: ref)?.coverPath else {
+      return nil
+    }
+    return URL(fileURLWithPath: coverPath).absoluteString
   }
   func launchMacNativeGame(_ item: MediaItem) {
-    guard let path = item.reference, !path.isEmpty else {
+    let ref = item.reference ?? item.id
+    let game = NativeLibrary.shared.macNativeGame(pluginID: item.source, reference: ref)
+    guard let path = game?.appPath ?? macNativeGameAppPath(for: item) else {
       notice = L("无法定位游戏应用路径，请刷新后重试。")
       return
     }
-    let game = macNativeGames.first { $0.appPath == path || $0.id == item.id }
     externalApp.launchNativeGame(
       at: URL(fileURLWithPath: path),
       bundleID: game?.bundleID ?? item.id,
-      title: item.title)
+      title: item.title,
+      pluginID: item.source)
   }
   func openMacNativeGamesLauncher() {
     let customFolders = MacNativeGamesCatalog.loadCustomFolders()
@@ -4495,5 +4492,11 @@ struct LibraryScanObservation: Codable {
     }
     vlcEngine = engine
     engine.start(url: url)
+  }
+}
+
+extension PluginRecord {
+  var isMacNativeGamesPlugin: Bool {
+    manifest.nativeLibraries?.contains("macnativegames") == true
   }
 }

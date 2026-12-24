@@ -69,7 +69,7 @@ public struct PluginManifest: Codable {
   public var nativeLibraries: [String]? = nil
   public func validate() throws {
     if let nativeLibraries {
-      guard !nativeLibraries.isEmpty, nativeLibraries.allSatisfy({ ["photos", "pictures", "music", "quark-pictures"].contains($0) }),
+      guard !nativeLibraries.isEmpty, nativeLibraries.allSatisfy({ ["photos", "pictures", "music", "quark-pictures", "macnativegames"].contains($0) }),
         capabilities.contains("library") else { throw MTVError.message("Invalid native library declaration") }
     }
     guard !capabilities.contains("library") || nativeLibraries != nil else { throw MTVError.message("Missing native library services") }

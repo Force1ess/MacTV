@@ -37,7 +37,7 @@
 - **随心播放**：液态玻璃极简播控栏、最高 200% 电视音量增益、音轨与字幕切换、倍速播放与遥控盲操。
 - **哔哩哔哩**：浏览首页推荐、热门、排行榜、动态、收藏夹与稍后再看；支持竖屏与高清播放，以及遥控器菜单直接加入/移出稍后再看和收藏夹。
 - **夸克网盘**：扫码或从 Chrome 登录，浏览目录与图片，兼容原画 MKV、MP4 与转码流，并支持移入回收站等条目管理。
-- **原生游戏与 Steam**：内置 [MacNativeGames](https://github.com/ly05010419/MacNativeGames) 原生游戏库（自动扫描本机已构建游戏与封面，一键启动、退出自动返回 MacTV，支持呼出 MNG Launcher）与内置 Steam 大屏模式。
+- **原生游戏与 Steam**：内置 Steam 大屏模式；通过 [MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) 安装官方 [MacNativeGames](https://github.com/ly05010419/MacNativeGames) 插件后，可自动发现本机已构建游戏与封面，一键启动、退出自动返回 MacTV，并支持呼出 MNG Launcher。
 - **为沙发上的操作设计**：方向导航、逐层返回、卡片管理菜单、自定义顶部导航栏、屏幕键盘与中文拼音输入，搭配深色与浅色外观。
 
 ## 开始使用
@@ -48,7 +48,7 @@
 
 ## 扩展与参与
 
-[MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) 提供独立插件 SDK 与更多社区扩展。
+[MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) 提供官方 **MacNativeGames 原生游戏插件**、独立插件 SDK 与更多社区扩展。
 
 [插件开发](docs/PLUGIN-DEVELOPMENT.zh-CN.md) · [从源码构建](docs/BUILDING.zh-CN.md) · [参与贡献](docs/CONTRIBUTING.md) · [更新记录](docs/CHANGELOG.md)
 

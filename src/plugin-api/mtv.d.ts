@@ -66,7 +66,7 @@ interface MTVLogin {
 }
 declare const host: {
   /** Native, declared library services; no arbitrary file or shell access. */
-  library(service: 'photos' | 'pictures' | 'music' | 'quark-pictures', input?: Record<string, string>): MTVPage;
+  library(service: 'photos' | 'pictures' | 'music' | 'quark-pictures' | 'macnativegames', input?: Record<string, string>): MTVPage;
   // Prototype bridge: bounded synchronous request in a disposable helper process.
   // Returned JSON is unknown until the adapter checks the platform response.
   fetchJSON(url: string, options?: {authenticated?: boolean; captureSession?: boolean; method?: 'GET' | 'POST'; body?: Record<string, unknown>}): unknown;

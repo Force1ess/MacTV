@@ -32,7 +32,7 @@ extension AppModel {
   var visibleNavigationTabs: [TVNavigationTab] {
     navigationTabs.filter { tab in
       if tab == .quark { return plugins.contains { $0.id == "mtv.quark" && $0.isAvailable } }
-      if tab == .games { return plugins.contains { $0.id == "mtv.macnativegames" && $0.isAvailable } }
+      if tab == .games { return plugins.contains { $0.isMacNativeGamesPlugin && $0.isAvailable } }
       return true
     }
   }
@@ -42,7 +42,7 @@ extension AppModel {
     case .library: .library
     case .settings: .settings
     case .extensions: .extensions
-    case .bilibili: activePlugin?.id == "mtv.bilibili" ? .bilibili : activePlugin?.id == "mtv.quark" ? .quark : activePlugin?.id == "mtv.macnativegames" ? .games : .extensions
+    case .bilibili: activePlugin?.id == "mtv.bilibili" ? .bilibili : activePlugin?.id == "mtv.quark" ? .quark : activePlugin?.isMacNativeGamesPlugin == true ? .games : .extensions
     }
   }
   var navigationTabIndex: Int {

@@ -257,10 +257,35 @@ import SwiftUI
         subtitle: "MacNativeGames · v\(game.version)",
         overview: "",
         poster: artURL,
-        source: "mtv.macnativegames",
+        source: "community.macnativegames",
         reference: "/Applications/\(game.titleEn).app",
         kind: .video
       )
+    }
+    if !model.plugins.contains(where: { $0.isMacNativeGamesPlugin }) {
+      let manifestJSON = Data(#"""
+      {
+        "id": "community.macnativegames",
+        "name": "MacNativeGames",
+        "localizedNames": {"en": "Native Games", "zh-Hans": "原生游戏"},
+        "version": "0.1.0",
+        "apiVersion": 2,
+        "entry": "plugin.js",
+        "domains": [],
+        "capabilities": ["browse", "search", "library"],
+        "nativeLibraries": ["macnativegames"],
+        "presentation": {
+          "symbol": "gamecontroller.fill",
+          "tint": "blue",
+          "summary": "MacNativeGames",
+          "availability": "preview",
+          "showOnHome": true
+        }
+      }
+      """#.utf8)
+      if let previewManifest = try? JSONDecoder().decode(PluginManifest.self, from: manifestJSON) {
+        model.plugins.append(PluginRecord(manifest: previewManifest, directory: root))
+      }
     }
 
     try renderPlaybackFrame(
@@ -279,7 +304,7 @@ import SwiftUI
     } else if plugin.id == "mtv.quark" {
       items = preparedQuark
       navCol = 3
-    } else if plugin.id == "mtv.macnativegames" {
+    } else if plugin.isMacNativeGamesPlugin {
       items = preparedGames
       navCol = 4
     } else {
@@ -369,7 +394,7 @@ import SwiftUI
     }
 
     // 7. MacNativeGames Showcase screenshot (6-column box-art wall)
-    if let gamesPlugin = model.plugins.first(where: { $0.id == "mtv.macnativegames" }) {
+    if let gamesPlugin = model.plugins.first(where: { $0.isMacNativeGamesPlugin }) {
       model.presentDocumentationModule(gamesPlugin, items: preparedGames, navColumn: 4)
       await settle(750)
       UISmoke.capture(window, to: outputDirectory.appendingPathComponent("games.png"))

@@ -835,7 +835,7 @@ struct RootView: View {
                         Image(systemName: "tv").font(.system(size: 40, weight: .light))
                           .foregroundStyle(.white.opacity(0.35))
                       } else {
-                        Artwork(address: singleEpisode?.poster ?? item.poster, placeholder: item.source == "mtv.macnativegames" ? "gamecontroller.fill" : item.kind == .photo ? "photo" : item.kind == .audio ? "music.note" : "film",
+                        Artwork(address: model.isMacNativeGamesItem(item) ? model.macNativeGamePoster(for: item) : (singleEpisode?.poster ?? item.poster), placeholder: model.isMacNativeGamesItem(item) ? "gamecontroller.fill" : item.kind == .photo ? "photo" : item.kind == .audio ? "music.note" : "film",
                           videoURL: videoItem.source == "local" && videoItem.localMetadata?.sourceReachable != false ? videoItem.url.flatMap(URL.init(string:)) : nil)
                       }
                     }.frame(height: cardHeight)

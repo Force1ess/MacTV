@@ -37,7 +37,7 @@ Browse your poster wall with a remote or trackpad, play movies from disks and cl
 - **Playback your way**: translucent Liquid Glass controls, up to 200% TV volume boost, audio/subtitle tracks, speed control, and remote blind seek/volume adjustments.
 - **Bilibili**: home, popular videos, rankings, activity, favorites, and Watch Later — with portrait video playback and remote item actions for Watch Later and Favorites.
 - **Quark Drive**: sign in by QR code or Chrome, browse folders, open photos, play original MKV/MP4 or transcoded streams, and move items to Quark's recycle bin.
-- **Native Games & Steam**: built-in [MacNativeGames](https://github.com/ly05010419/MacNativeGames) integration (auto-discovers built games and box art, launches directly, returns to MacTV on exit, and opens MNG Launcher) alongside built-in Steam Big Picture.
+- **Native Games & Steam**: built-in Steam Big Picture; install the official [MacNativeGames](https://github.com/ly05010419/MacNativeGames) plugin from [MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) to auto-discover built native games and box art, launch directly with auto-return to MacTV, and open MNG Launcher.
 - **Designed for the couch**: directional navigation, consistent back controls, item context actions, customizable top navigation bar, on-screen keyboard with Chinese pinyin, and light/dark appearance.
 
 ## Get started
@@ -48,7 +48,7 @@ Browse your poster wall with a remote or trackpad, play movies from disks and cl
 
 ## Extend and contribute
 
-[MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) provides the independent plugin SDK and community extensions.
+[MacTV-Plugins](https://github.com/Force1ess/MacTV-Plugins) provides the official **MacNativeGames plugin**, independent plugin SDK, and community extensions.
 
 [Build a plugin](PLUGIN-DEVELOPMENT.md) · [Build from source](BUILDING.md) · [Contribute](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
