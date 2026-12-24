@@ -68,6 +68,119 @@ private let accent = Color.primary.opacity(0.86)
   }
 }
 
+struct FolderSilhouetteShape: InsettableShape {
+  var insetAmount: CGFloat = 0
+
+  func inset(by amount: CGFloat) -> FolderSilhouetteShape {
+    var copy = self
+    copy.insetAmount += amount
+    return copy
+  }
+
+  func path(in rect: CGRect) -> Path {
+    let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
+    guard r.width > 12, r.height > 12 else { return Path(r) }
+    let corner = min(18, r.height * 0.12)
+    let tabHeight = r.height * 0.145
+    let tabEndX = r.minX + r.width * 0.34
+    let slopeEndX = r.minX + r.width * 0.435
+
+    var path = Path()
+    path.move(to: CGPoint(x: r.minX + corner, y: r.minY))
+    path.addLine(to: CGPoint(x: tabEndX - corner * 0.6, y: r.minY))
+    path.addCurve(
+      to: CGPoint(x: slopeEndX, y: r.minY + tabHeight),
+      control1: CGPoint(x: tabEndX + corner * 0.35, y: r.minY),
+      control2: CGPoint(x: slopeEndX - corner * 0.75, y: r.minY + tabHeight)
+    )
+    path.addLine(to: CGPoint(x: r.maxX - corner, y: r.minY + tabHeight))
+    path.addArc(
+      center: CGPoint(x: r.maxX - corner, y: r.minY + tabHeight + corner),
+      radius: corner, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+    path.addLine(to: CGPoint(x: r.maxX, y: r.maxY - corner))
+    path.addArc(
+      center: CGPoint(x: r.maxX - corner, y: r.maxY - corner),
+      radius: corner, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+    path.addLine(to: CGPoint(x: r.minX + corner, y: r.maxY))
+    path.addArc(
+      center: CGPoint(x: r.minX + corner, y: r.maxY - corner),
+      radius: corner, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+    path.addLine(to: CGPoint(x: r.minX, y: r.minY + corner))
+    path.addArc(
+      center: CGPoint(x: r.minX + corner, y: r.minY + corner),
+      radius: corner, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+    path.closeSubpath()
+    return path
+  }
+}
+
+struct TVFolderArtwork: View {
+  let selected: Bool
+
+  var body: some View {
+    GeometryReader { proxy in
+      let w = proxy.size.width
+      let h = proxy.size.height
+      let tabHeight = h * 0.145
+      let frontTop = tabHeight + h * 0.045
+      let corner = min(18, h * 0.12)
+
+      ZStack(alignment: .bottom) {
+        // Back folder plate + top-left tab
+        FolderSilhouetteShape()
+          .fill(
+            LinearGradient(
+              colors: [
+                Color(red: 0.25, green: 0.45, blue: 0.73),
+                Color(red: 0.16, green: 0.30, blue: 0.52)
+              ],
+              startPoint: .top,
+              endPoint: .bottom
+            )
+          )
+
+        // Subtle inner document edge peek between rear plate and front flap
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+          .fill(Color.white.opacity(selected ? 0.28 : 0.16))
+          .frame(width: max(0, w - 28), height: max(0, h - frontTop + 6))
+          .offset(y: -4)
+
+        // Front folder body with rich macOS blue-slate gradient & top specular crease
+        RoundedRectangle(cornerRadius: corner, style: .continuous)
+          .fill(
+            LinearGradient(
+              colors: [
+                Color(red: 0.37, green: 0.64, blue: 0.94),
+                Color(red: 0.24, green: 0.48, blue: 0.78),
+                Color(red: 0.18, green: 0.37, blue: 0.63)
+              ],
+              startPoint: .top,
+              endPoint: .bottom
+            )
+          )
+          .overlay(alignment: .top) {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+              .strokeBorder(
+                LinearGradient(
+                  colors: [Color.white.opacity(0.42), Color.white.opacity(0.06), Color.clear],
+                  startPoint: .top,
+                  endPoint: .bottom
+                ),
+                lineWidth: 1.2
+              )
+          }
+          .shadow(color: .black.opacity(0.28), radius: 6, y: -2)
+          .frame(height: max(0, h - frontTop))
+      }
+      .clipShape(FolderSilhouetteShape())
+      .overlay(
+        FolderSilhouetteShape()
+          .strokeBorder(Color.white.opacity(selected ? 0.95 : 0.14), lineWidth: selected ? 3 : 1)
+      )
+    }
+  }
+}
+
 struct TVButton<Content: View>: View {
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -641,68 +754,69 @@ struct RootView: View {
               }
             ) {
               VStack(alignment: .leading, spacing: 0) {
-                ZStack {
-                  if (item.isFolder || (item.isLibraryCollection && singleEpisode == nil)) && item.poster == nil {
-                    LinearGradient(
-                      colors: [
-                        Color(red: 0.13, green: 0.16, blue: 0.22),
-                        Color(red: 0.08, green: 0.10, blue: 0.14)
-                      ],
-                      startPoint: .topLeading,
-                      endPoint: .bottomTrailing)
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                      .strokeBorder(Color.white.opacity(cardSelected ? 0 : 0.09), lineWidth: 1)
-                    Circle()
-                      .fill(Color.white.opacity(cardSelected ? 0.18 : 0.08))
-                      .frame(width: 68, height: 68)
-                    Image(systemName: item.isFolder ? "folder.fill" : "tv").font(
-                      .system(size: 30, weight: .medium)
-                    )
-                    .foregroundStyle(cardSelected ? Color.white : Color(red: 0.62, green: 0.80, blue: 0.98))
+                let isIconFolder = item.isFolder && item.poster == nil
+                let cardHeight = model.activePlugin?.manifest.nativeLibraries?.contains("music") == true && model.section == .bilibili ? cardWidth : (landscape ? max(100, cardWidth * 9 / 16) : max(200, cardWidth * 1.5))
+                Group {
+                  if isIconFolder {
+                    TVFolderArtwork(selected: cardSelected)
+                      .frame(height: cardHeight)
                   } else {
-                    Artwork(address: singleEpisode?.poster ?? item.poster, placeholder: item.kind == .photo ? "photo" : item.kind == .audio ? "music.note" : "film",
-                      videoURL: videoItem.source == "local" && videoItem.localMetadata?.sourceReachable != false ? videoItem.url.flatMap(URL.init(string:)) : nil)
-                  }
-                }.frame(
-                  height: model.activePlugin?.manifest.nativeLibraries?.contains("music") == true && model.section == .bilibili ? cardWidth : (landscape ? max(100, cardWidth * 9 / 16) : max(200, cardWidth * 1.5))
-                ).clipShape(RoundedRectangle(cornerRadius: 16))
-                  .overlay(alignment: .bottomLeading) {
-                    if item.localMetadata?.sourceReachable == false {
-                      Label(L("片源离线"), systemImage: "externaldrive.badge.exclamationmark")
-                        .font(.system(size: 11, weight: .semibold)).padding(8)
-                        .background(.ultraThinMaterial, in: Capsule()).padding(9)
-                    }
-                  }
-                  .overlay(alignment: .topTrailing) {
-                    if item.isLibraryCollection && singleEpisode == nil {
-                      Text(item.kind == .series ? "剧集" : item.kind == .versions ? "多版本" : item.kind == .extras ? "附加内容" : "季").font(
-                        .system(size: 12, weight: .semibold)
-                      )
-                      .padding(.horizontal, 10).padding(.vertical, 6).background(
-                        .ultraThinMaterial, in: Capsule()
-                      ).padding(9)
-                    }
-                  }
-                  .overlay(alignment: .topLeading) {
-                    if item.localMetadata?.metadataReadFailed == true {
-                      Text(L("资料待更新")).font(.system(size: 11, weight: .medium)).padding(8)
-                        .background(.black.opacity(0.8), in: Capsule()).padding(8)
-                    }
-                  }
-                  .overlay(alignment: .bottom) {
-                    if let progress = model.libraryCardProgress(for: item) {
-                      GeometryReader { bar in
-                        ZStack(alignment: .leading) {
-                          Rectangle().fill(.black.opacity(0.45))
-                          Rectangle().fill(.white.opacity(0.92)).frame(width: bar.size.width * progress)
+                    ZStack {
+                      if item.isLibraryCollection && singleEpisode == nil && item.poster == nil {
+                        LinearGradient(
+                          colors: [
+                            Color(red: 0.13, green: 0.16, blue: 0.22),
+                            Color(red: 0.08, green: 0.10, blue: 0.14)
+                          ],
+                          startPoint: .topLeading,
+                          endPoint: .bottomTrailing)
+                        Image(systemName: "tv").font(.system(size: 40, weight: .light))
+                          .foregroundStyle(.white.opacity(0.35))
+                      } else {
+                        Artwork(address: singleEpisode?.poster ?? item.poster, placeholder: item.kind == .photo ? "photo" : item.kind == .audio ? "music.note" : "film",
+                          videoURL: videoItem.source == "local" && videoItem.localMetadata?.sourceReachable != false ? videoItem.url.flatMap(URL.init(string:)) : nil)
+                      }
+                    }.frame(height: cardHeight)
+                      .clipShape(RoundedRectangle(cornerRadius: 16))
+                      .overlay(alignment: .bottomLeading) {
+                        if item.localMetadata?.sourceReachable == false {
+                          Label(L("片源离线"), systemImage: "externaldrive.badge.exclamationmark")
+                            .font(.system(size: 11, weight: .semibold)).padding(8)
+                            .background(.ultraThinMaterial, in: Capsule()).padding(9)
                         }
-                      }.frame(height: 4)
-                    }
+                      }
+                      .overlay(alignment: .topTrailing) {
+                        if item.isLibraryCollection && singleEpisode == nil {
+                          Text(item.kind == .series ? "剧集" : item.kind == .versions ? "多版本" : item.kind == .extras ? "附加内容" : "季").font(
+                            .system(size: 12, weight: .semibold)
+                          )
+                          .padding(.horizontal, 10).padding(.vertical, 6).background(
+                            .ultraThinMaterial, in: Capsule()
+                          ).padding(9)
+                        }
+                      }
+                      .overlay(alignment: .topLeading) {
+                        if item.localMetadata?.metadataReadFailed == true {
+                          Text(L("资料待更新")).font(.system(size: 11, weight: .medium)).padding(8)
+                            .background(.black.opacity(0.8), in: Capsule()).padding(8)
+                        }
+                      }
+                      .overlay(alignment: .bottom) {
+                        if let progress = model.libraryCardProgress(for: item) {
+                          GeometryReader { bar in
+                            ZStack(alignment: .leading) {
+                              Rectangle().fill(.black.opacity(0.45))
+                              Rectangle().fill(.white.opacity(0.92)).frame(width: bar.size.width * progress)
+                            }
+                          }.frame(height: 4)
+                        }
+                      }
+                      .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                          .strokeBorder(Color.white.opacity(cardSelected ? 0.94 : 0), lineWidth: 3)
+                      )
                   }
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                      .strokeBorder(Color.white.opacity(cardSelected ? 0.94 : 0), lineWidth: 3)
-                  )
+                }
                   .brightness(cardSelected ? 0.05 : 0)
                   .scaleEffect(cardSelected && !reduceMotion ? 1.045 : 1)
                   .shadow(color: .white.opacity(cardSelected ? 0.18 : 0), radius: 14)

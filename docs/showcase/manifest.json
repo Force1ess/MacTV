@@ -283,27 +283,27 @@
     "videos": [
       {
         "id": "video-1",
-        "title": "赛博朋克.边缘行者.S02E01.4K.HDR.mkv",
-        "subtitle": "4.8 GB",
-        "artwork": "backdrops/cyberpunk-edgerunners.jpg"
+        "title": "星际穿越.2014.2160p.IMAX.HDR.mkv",
+        "subtitle": "68.4 GB",
+        "artwork": "quark/interstellar.jpg"
       },
       {
         "id": "video-2",
-        "title": "X战警.逆转未来.2014.2160p.HDR.Remux.mkv",
-        "subtitle": "18.6 GB",
-        "artwork": "backdrops/xmen-dofp.jpg"
+        "title": "银翼杀手2049.2017.2160p.HDR10.Remux.mkv",
+        "subtitle": "54.2 GB",
+        "artwork": "quark/blade-runner-2049.jpg"
       },
       {
         "id": "video-3",
-        "title": "傲慢与偏见.2005.1080p.BluRay.Remux.mkv",
-        "subtitle": "34.1 GB",
-        "artwork": "backdrops/pride-and-prejudice.jpg"
+        "title": "千与千寻.2001.1080p.BluRay.Remux.mkv",
+        "subtitle": "29.8 GB",
+        "artwork": "quark/spirited-away.jpg"
       },
       {
         "id": "video-4",
-        "title": "乱.1985.2160p.4K.REMUX.mkv",
-        "subtitle": "66.2 GB",
-        "artwork": "backdrops/ran.jpg"
+        "title": "沙丘2.2024.2160p.DolbyVision.mkv",
+        "subtitle": "42.6 GB",
+        "artwork": "quark/dune-part-two.jpg"
       }
     ]
   }

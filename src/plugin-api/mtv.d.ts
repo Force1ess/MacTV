@@ -41,8 +41,20 @@ interface MTVContinuation {
   /** Must explicitly return null for the last known part. A next item must have a different reference and no url. */
   next: MTVMediaItem | null;
 }
+interface MTVManageFolder {
+  id: string;
+  title: string;
+  count: number;
+  contains: boolean;
+}
+interface MTVManage {
+  ok?: boolean;
+  removedFromList?: boolean;
+  message?: string;
+  folders?: MTVManageFolder[];
+}
 interface MTVPlugin {
-  handle(action: string, input: Record<string, string>): MTVPage | MTVPlayback | MTVLogin | MTVContinuation;
+  handle(action: string, input: Record<string, string>): MTVPage | MTVPlayback | MTVLogin | MTVContinuation | MTVManage;
 }
 interface MTVLogin {
   state: 'waiting' | 'scanned' | 'expired' | 'authorized';
