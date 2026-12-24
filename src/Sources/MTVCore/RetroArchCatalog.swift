@@ -102,17 +102,22 @@ public enum RetroArchCatalog {
     ("flycast", "Flycast", "Dreamcast", ["cdi", "gdi"]),
     ("genesis_plus_gx", "Genesis Plus GX", "MD / Genesis", ["md", "gen", "smd", "gg", "sms"]),
     ("fbneo", "FBNeo", "街机", ["zip"]),
-    ("mame", "MAME", "街机", ["zip"])
+    ("mame", "MAME", "街机", ["zip"]),
+    ("dosbox_pure", "DOSBox Pure", "DOS", ["dosz", "zip", "exe", "com", "bat"]),
+    ("dosbox", "DOSBox", "DOS", ["dosz", "zip", "exe", "com", "bat"]),
+    ("freej2me", "FreeJ2ME-Plus", "Java", ["jar", "jad"])
   ]
 
   private static let extensionToSystem: [String: String] = [
     "iso": "PSP", "cso": "PSP", "pbp": "PSP",
     "gba": "GBA", "gb": "GB/GBC", "gbc": "GB/GBC",
     "nds": "NDS", "3ds": "3DS", "cci": "3DS",
-    "sfc": "SNES", "smc": "SNES", "nes": "NES",
+    "sfc": "SNES", "smc": "SNES", "nes": "NES", "fds": "NES",
     "n64": "N64", "z64": "N64", "v64": "N64",
-    "chd": "PS1", "cue": "PS1", "rvz": "GameCube / Wii", "wbfs": "GameCube / Wii",
-    "gcm": "GameCube / Wii", "md": "MD / Genesis", "gen": "MD / Genesis", "gdi": "Dreamcast"
+    "chd": "PS1", "cue": "PS1", "m3u": "PS1",
+    "rvz": "GameCube / Wii", "wbfs": "GameCube / Wii", "gcm": "GameCube / Wii",
+    "md": "MD / Genesis", "gen": "MD / Genesis", "gdi": "Dreamcast",
+    "dosz": "DOS", "jar": "Java"
   ]
 
   public static func defaultDataDirectory(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
@@ -201,7 +206,7 @@ public enum RetroArchCatalog {
         let key = rom.standardizedFileURL.path
         guard seenROMs.insert(key).inserted else { continue }
         let ext = rom.pathExtension.lowercased()
-        guard let system = extensionToSystem[ext] else { continue }
+        guard let system = inferSystem(for: rom, root: root) else { continue }
         let matchedCore = matchCore(forExtension: ext, system: system, cores: cores)
         let title = rom.deletingPathExtension().lastPathComponent
         let artwork = resolveSidecarOrThumbnail(rom: rom, title: title, system: system, thumbnailsDir: thumbnailsDir)
@@ -279,8 +284,43 @@ public enum RetroArchCatalog {
     if lower.contains("gamecube") || lower.contains("wii") { return "GameCube / Wii" }
     if lower.contains("dreamcast") { return "Dreamcast" }
     if lower.contains("mega drive") || lower.contains("genesis") { return "MD / Genesis" }
-    if lower.contains("fbneo") || lower.contains("mame") || lower.contains("arcade") { return "街机" }
+    if lower.contains("fbneo") || lower.contains("mame") || lower.contains("arcade") || lower.contains("街机") { return "街机" }
+    if lower.contains("dos") { return "DOS" }
+    if lower.contains("j2me") || lower.contains("java") { return "Java" }
     return playlistName
+  }
+
+  private static func inferSystem(for rom: URL, root: URL) -> String? {
+    let ext = rom.pathExtension.lowercased()
+    let normalizedRoot = root.resolvingSymlinksInPath().standardizedFileURL.path
+    let normalizedDir = rom.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+    let relative = normalizedDir.replacingOccurrences(of: normalizedRoot, with: "")
+    var folderParts = [root.lastPathComponent.lowercased()]
+    folderParts.append(contentsOf: relative.split(separator: "/").map { $0.lowercased() })
+    let folderHint: String? = folderParts.reversed().compactMap { part -> String? in
+      switch part {
+      case "dos", "msdos", "dosbox": return "DOS"
+      case "arcade", "fbneo", "mame", "cps", "neogeo", "街机": return "街机"
+      case "j2me", "java": return "Java"
+      case "snes", "sfc": return "SNES"
+      case "nes", "fc": return "NES"
+      case "gba": return "GBA"
+      case "gb", "gbc": return "GB/GBC"
+      case "ps1", "psx", "playstation": return "PS1"
+      case "psp": return "PSP"
+      case "nds": return "NDS"
+      case "md", "genesis": return "MD / Genesis"
+      default: return nil
+      }
+    }.first
+
+    if ext == "zip" {
+      return folderHint
+    }
+    if ext == "pbp", let folderHint, folderHint == "PS1" || folderHint == "PSP" {
+      return folderHint
+    }
+    return extensionToSystem[ext]
   }
 
   private static func describeCore(id: String) -> (name: String, system: String) {
@@ -291,12 +331,20 @@ public enum RetroArchCatalog {
   }
 
   private static func matchCore(forExtension ext: String, system: String, cores: [RetroArchCore]) -> RetroArchCore? {
+    for spec in knownCores where spec.system == system && spec.extensions.contains(ext) {
+      if let installed = cores.first(where: { $0.id.hasPrefix(spec.prefix) }) {
+        return installed
+      }
+    }
+    if let bySystem = cores.first(where: { $0.system == system }) {
+      return bySystem
+    }
     for spec in knownCores where spec.extensions.contains(ext) {
       if let installed = cores.first(where: { $0.id.hasPrefix(spec.prefix) }) {
         return installed
       }
     }
-    return cores.first { $0.system == system }
+    return nil
   }
 
   private static func parseConfig(at url: URL, dataDir: URL, home: URL) -> [String: String] {
@@ -434,8 +482,11 @@ public enum RetroArchCatalog {
       if values?.isDirectory == true {
         if entry.pathExtension.lowercased() == "app" { continue }
         found.append(contentsOf: scanROMFiles(in: entry, maxDepth: maxDepth - 1))
-      } else if extensionToSystem[entry.pathExtension.lowercased()] != nil {
-        found.append(entry)
+      } else {
+        let ext = entry.pathExtension.lowercased()
+        if ext == "zip" || extensionToSystem[ext] != nil {
+          found.append(entry)
+        }
       }
     }
     return found

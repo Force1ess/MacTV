@@ -104,4 +104,52 @@ struct RetroArchAndAppsTests {
     #expect(apps[0].isSystemApp == false)
     #expect(apps[1].isSystemApp == true)
   }
+
+  @Test func recognizesDOSArcadeAndJavaGamesByFolderAndExtension() throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+      .appendingPathComponent("mactv-ra-2d-test-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let fm = FileManager.default
+    let coresDir = root.appendingPathComponent("cores", isDirectory: true)
+    let romRoot = root.appendingPathComponent("ROMs", isDirectory: true)
+    let dosDir = romRoot.appendingPathComponent("DOS", isDirectory: true)
+    let arcadeDir = romRoot.appendingPathComponent("Arcade", isDirectory: true)
+    let j2meDir = romRoot.appendingPathComponent("J2ME", isDirectory: true)
+    for d in [coresDir, dosDir, arcadeDir, j2meDir] {
+      try fm.createDirectory(at: d, withIntermediateDirectories: true)
+    }
+
+    let dosCore = coresDir.appendingPathComponent("dosbox_pure_libretro.dylib")
+    let fbneoCore = coresDir.appendingPathComponent("fbneo_libretro.dylib")
+    let j2meCore = coresDir.appendingPathComponent("freej2me_plus_libretro.dylib")
+    for c in [dosCore, fbneoCore, j2meCore] {
+      try Data([0xCF, 0xFA, 0xED, 0xFE]).write(to: c)
+    }
+
+    let dosZip = dosDir.appendingPathComponent("JYQXZ.zip")
+    let arcadeZip = arcadeDir.appendingPathComponent("wof.zip")
+    let javaJar = j2meDir.appendingPathComponent("ManJiangHong.jar")
+    for r in [dosZip, arcadeZip, javaJar] {
+      try Data("rom".utf8).write(to: r)
+    }
+
+    let snapshot = RetroArchCatalog.discover(
+      appURL: URL(fileURLWithPath: "/Applications/RetroArch.app"),
+      dataDirectory: root,
+      customROMFolders: [romRoot.path]
+    )
+
+    let dosGame = try #require(snapshot.games.first { $0.title == "JYQXZ" })
+    #expect(dosGame.system == "DOS")
+    #expect(dosGame.coreName == "DOSBox Pure")
+
+    let arcadeGame = try #require(snapshot.games.first { $0.title == "wof" })
+    #expect(arcadeGame.system == "街机")
+    #expect(arcadeGame.coreName == "FBNeo")
+
+    let javaGame = try #require(snapshot.games.first { $0.title == "ManJiangHong" })
+    #expect(javaGame.system == "Java")
+    #expect(javaGame.coreName == "FreeJ2ME-Plus")
+  }
 }
