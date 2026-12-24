@@ -79,19 +79,19 @@ struct FolderSilhouetteShape: InsettableShape {
 
   func path(in rect: CGRect) -> Path {
     let r = rect.insetBy(dx: insetAmount, dy: insetAmount)
-    guard r.width > 12, r.height > 12 else { return Path(r) }
-    let corner = min(18, r.height * 0.12)
-    let tabHeight = r.height * 0.145
-    let tabEndX = r.minX + r.width * 0.34
-    let slopeEndX = r.minX + r.width * 0.435
+    guard r.width > 16, r.height > 16 else { return Path(r) }
+    let corner = min(16, r.height * 0.115)
+    let tabHeight = r.height * 0.135
+    let tabEndX = r.minX + r.width * 0.36
+    let slopeEndX = r.minX + r.width * 0.47
 
     var path = Path()
     path.move(to: CGPoint(x: r.minX + corner, y: r.minY))
-    path.addLine(to: CGPoint(x: tabEndX - corner * 0.6, y: r.minY))
+    path.addLine(to: CGPoint(x: tabEndX - corner * 0.4, y: r.minY))
     path.addCurve(
       to: CGPoint(x: slopeEndX, y: r.minY + tabHeight),
-      control1: CGPoint(x: tabEndX + corner * 0.35, y: r.minY),
-      control2: CGPoint(x: slopeEndX - corner * 0.75, y: r.minY + tabHeight)
+      control1: CGPoint(x: tabEndX + corner * 0.5, y: r.minY),
+      control2: CGPoint(x: slopeEndX - corner * 0.85, y: r.minY + tabHeight)
     )
     path.addLine(to: CGPoint(x: r.maxX - corner, y: r.minY + tabHeight))
     path.addArc(
@@ -119,64 +119,101 @@ struct TVFolderArtwork: View {
 
   var body: some View {
     GeometryReader { proxy in
-      let w = proxy.size.width
-      let h = proxy.size.height
-      let tabHeight = h * 0.145
-      let frontTop = tabHeight + h * 0.045
-      let corner = min(18, h * 0.12)
+      // Natural macOS folder proportions (~1.26:1), never stretched to 16:9
+      let maxH = proxy.size.height * 0.90
+      let maxW = proxy.size.width * 0.82
+      let folderH = min(maxH, maxW / 1.26)
+      let folderW = folderH * 1.26
+      let tabHeight = folderH * 0.135
+      let frontTop = tabHeight + folderH * 0.055
+      let corner = min(15, folderH * 0.115)
 
       ZStack(alignment: .bottom) {
-        // Back folder plate + top-left tab
+        // Rear folder tab + dark anodized slate backplate
         FolderSilhouetteShape()
           .fill(
             LinearGradient(
               colors: [
-                Color(red: 0.25, green: 0.45, blue: 0.73),
-                Color(red: 0.16, green: 0.30, blue: 0.52)
+                Color(red: 0.24, green: 0.34, blue: 0.48),
+                Color(red: 0.14, green: 0.19, blue: 0.28)
+              ],
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing
+            )
+          )
+
+        // Crisp translucent paper/sheet edge peeking inside the folder
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+          .fill(
+            LinearGradient(
+              colors: [
+                Color.white.opacity(selected ? 0.34 : 0.20),
+                Color.white.opacity(0.05)
               ],
               startPoint: .top,
               endPoint: .bottom
             )
           )
-
-        // Subtle inner document edge peek between rear plate and front flap
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-          .fill(Color.white.opacity(selected ? 0.28 : 0.16))
-          .frame(width: max(0, w - 28), height: max(0, h - frontTop + 6))
+          .frame(width: max(0, folderW - 22), height: max(0, folderH - frontTop + 8))
           .offset(y: -4)
 
-        // Front folder body with rich macOS blue-slate gradient & top specular crease
+        // Sculpted modern frosted sapphire-glass front body
         RoundedRectangle(cornerRadius: corner, style: .continuous)
           .fill(
             LinearGradient(
               colors: [
-                Color(red: 0.37, green: 0.64, blue: 0.94),
-                Color(red: 0.24, green: 0.48, blue: 0.78),
-                Color(red: 0.18, green: 0.37, blue: 0.63)
+                Color(red: 0.30, green: 0.45, blue: 0.66),
+                Color(red: 0.19, green: 0.29, blue: 0.44),
+                Color(red: 0.13, green: 0.19, blue: 0.30)
               ],
-              startPoint: .top,
-              endPoint: .bottom
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing
             )
           )
-          .overlay(alignment: .top) {
+          // Subtle top-center ambient glass sheen
+          .overlay(
+            RadialGradient(
+              colors: [
+                Color(red: 0.56, green: 0.78, blue: 1.0).opacity(selected ? 0.34 : 0.20),
+                Color.clear
+              ],
+              center: UnitPoint(x: 0.5, y: 0.0),
+              startRadius: 4,
+              endRadius: folderW * 0.72
+            )
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+          )
+          // Fine specular lip along the front fold
+          .overlay(
             RoundedRectangle(cornerRadius: corner, style: .continuous)
               .strokeBorder(
                 LinearGradient(
-                  colors: [Color.white.opacity(0.42), Color.white.opacity(0.06), Color.clear],
+                  colors: [
+                    Color.white.opacity(selected ? 0.55 : 0.34),
+                    Color.white.opacity(0.08),
+                    Color.clear
+                  ],
                   startPoint: .top,
                   endPoint: .bottom
                 ),
-                lineWidth: 1.2
+                lineWidth: 1
               )
-          }
-          .shadow(color: .black.opacity(0.28), radius: 6, y: -2)
-          .frame(height: max(0, h - frontTop))
+          )
+          .shadow(color: .black.opacity(0.35), radius: 8, y: -3)
+          .frame(height: max(0, folderH - frontTop))
       }
+      .frame(width: folderW, height: folderH)
       .clipShape(FolderSilhouetteShape())
       .overlay(
         FolderSilhouetteShape()
-          .strokeBorder(Color.white.opacity(selected ? 0.95 : 0.14), lineWidth: selected ? 3 : 1)
+          .strokeBorder(
+            Color.white.opacity(selected ? 0.95 : 0.16),
+            lineWidth: selected ? 2.5 : 1
+          )
       )
+      .shadow(color: .white.opacity(selected ? 0.18 : 0), radius: 14)
+      .shadow(color: .black.opacity(selected ? 0.55 : 0.32), radius: selected ? 20 : 12, y: selected ? 10 : 6)
+      .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
     }
   }
 }
@@ -818,14 +855,15 @@ struct RootView: View {
                   }
                 }
                   .brightness(cardSelected ? 0.05 : 0)
-                  .scaleEffect(cardSelected && !reduceMotion ? 1.045 : 1)
-                  .shadow(color: .white.opacity(cardSelected ? 0.18 : 0), radius: 14)
-                  .shadow(color: .black.opacity(cardSelected ? 0.55 : 0), radius: 22, y: 10)
+                  .scaleEffect(cardSelected && !reduceMotion ? 1.05 : 1)
+                  .shadow(color: .white.opacity(!isIconFolder && cardSelected ? 0.18 : 0), radius: 14)
+                  .shadow(color: .black.opacity(!isIconFolder && cardSelected ? 0.55 : 0), radius: 22, y: 10)
                   .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: cardSelected)
-                VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: isIconFolder ? .center : .leading, spacing: 7) {
                   Text(item.title).font(.system(size: 16, weight: .semibold))
+                    .multilineTextAlignment(isIconFolder ? .center : .leading)
                     .lineLimit(2, reservesSpace: true)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, alignment: isIconFolder ? .top : .topLeading)
                     .anchorPreference(key: MediaTitleAnchorKey.self, value: .bounds) { anchor in
                       model.focus.row == row + model.mediaFocusOffset && model.focus.column == col ? [item.id: anchor] : [:]
                     }
@@ -833,7 +871,7 @@ struct RootView: View {
                     Text(item.subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
                       .lineLimit(1)
                   }
-                }.padding(.horizontal, 3).padding(.top, 13).padding(.bottom, 7)
+                }.padding(.horizontal, 3).padding(.top, 11).padding(.bottom, 7)
               }.frame(width: cardWidth)
             }
             .contextMenu {
