@@ -1,12 +1,13 @@
 import Foundation
 
 public enum LibraryBrowseKind: String, CaseIterable, Sendable {
-  case all, movies, series
+  case all, movies, series, extras
   public var title: String {
     switch self {
     case .all: return L("全部")
     case .movies: return L("电影")
     case .series: return L("剧集")
+    case .extras: return L("附加内容")
     }
   }
 }
@@ -56,7 +57,17 @@ public struct LibraryBrowseOptions: Equatable, Sendable {
     return items.filter { item in
       guard item.source == "local", !item.isFolder else { return false }
       let television = item.kind == .series || item.kind == .season || item.localMetadata?.episode != nil
-      guard kind == .all || (kind == .series ? television : !television) else { return false }
+      let isExtras = item.kind == .extras
+      switch kind {
+      case .all:
+        guard !isExtras else { return false }
+      case .movies:
+        guard !television && !isExtras else { return false }
+      case .series:
+        guard television && !isExtras else { return false }
+      case .extras:
+        guard isExtras else { return false }
+      }
       return search.matches(item, sourceTitle: sourceTitle)
     }.sorted { a, b in
       switch order {

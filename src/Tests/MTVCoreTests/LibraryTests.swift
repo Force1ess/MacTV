@@ -171,4 +171,54 @@ struct LibraryLinkedMetadataTests {
     let series = MediaRecognition.seriesTitle("大宅门 The Grand Mansion Gate 2001", season: 1)
     #expect(series == "大宅门 The Grand Mansion Gate")
   }
+
+  @Test func splitsSameFolderMultiArcSeriesIntoDistinctSeasonsAndPropagatesSeriesPoster() throws {
+    let poster = "https://image.tmdb.org/t/p/w780/clannad.jpg"
+    var files: [MediaItem] = []
+    for ep in 1...4 {
+      files.append(MediaItem(
+        id: "/Volumes/nas_0/CLANNAD/[MAI] Clannad [0\(ep)].mkv",
+        title: "第 \(ep) 集",
+        subtitle: "第 1 季 · 第 \(ep) 集",
+        source: "local",
+        localMetadata: LocalMediaMetadata(
+          seriesTitle: "CLANNAD",
+          seriesRoot: "/Volumes/nas_0/CLANNAD",
+          season: 1,
+          episode: ep,
+          seriesPoster: ep == 1 ? poster : nil,
+          seriesIdentity: "/Volumes/nas_0/CLANNAD\nclannad",
+          canonicalSeriesKey: "tmdb:24835"
+        )
+      ))
+      files.append(MediaItem(
+        id: "/Volumes/nas_0/CLANNAD/[MAI] Clannad After Story [0\(ep)].mkv",
+        title: "第 \(ep) 集",
+        subtitle: "第 1 季 · 第 \(ep) 集",
+        source: "local",
+        localMetadata: LocalMediaMetadata(
+          seriesTitle: "CLANNAD",
+          seriesRoot: "/Volumes/nas_0/CLANNAD",
+          season: 1,
+          episode: ep,
+          seriesPoster: nil,
+          seriesIdentity: "/Volumes/nas_0/CLANNAD\nclannad after story",
+          canonicalSeriesKey: "tmdb:24835"
+        )
+      ))
+    }
+    let catalog = LibraryCatalog.build(files)
+    #expect(catalog.root.count == 1)
+    let series = try #require(catalog.root.first)
+    let seasons = try #require(catalog.children[series.id])
+    #expect(seasons.count == 2)
+    #expect(seasons[0].title == "第 1 季")
+    #expect(seasons[1].title == "第 2 季 · After Story")
+    for season in seasons {
+      let eps = try #require(catalog.children[season.id])
+      #expect(eps.count == 4)
+      #expect(eps.allSatisfy { $0.kind != .versions })
+      #expect(eps.allSatisfy { $0.localMetadata?.seriesPoster == poster })
+    }
+  }
 }

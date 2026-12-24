@@ -52,17 +52,26 @@ private let accent = Color.primary.opacity(0.86)
       loadedImage = nil
       loadedFromFallback = false
       let candidates = requests, video = videoRequest
-      for candidate in candidates {
+      let primaryCandidates = candidates.filter { !$0.isFallback }
+      let fallbackCandidates = candidates.filter { $0.isFallback }
+      for candidate in primaryCandidates {
         // An unavailable image may use the declared fallback. A denied primary
         // must not use another address to evade withdrawal of its share access.
         guard candidate.access != .denied else { return }
         let image = await ArtworkCache.shared.image(for: candidate.url, revision: candidate.revision, access: candidate.access)
         guard !Task.isCancelled, requests == candidates else { return }
-        if let image { loadedFromFallback = candidate.isFallback; loadedImage = image; return }
+        if let image { loadedFromFallback = false; loadedImage = image; return }
       }
       if let video, let image = await VideoThumbnail.image(for: video),
         !Task.isCancelled, requests == candidates, videoRequest == video {
         loadedImage = image
+        return
+      }
+      for candidate in fallbackCandidates {
+        guard candidate.access != .denied else { return }
+        let image = await ArtworkCache.shared.image(for: candidate.url, revision: candidate.revision, access: candidate.access)
+        guard !Task.isCancelled, requests == candidates else { return }
+        if let image { loadedFromFallback = true; loadedImage = image; return }
       }
     }
   }
@@ -114,107 +123,163 @@ struct FolderSilhouetteShape: InsettableShape {
   }
 }
 
-struct TVFolderArtwork: View {
-  let selected: Bool
+
+struct MarqueeText: View {
+  let text: String
+  let font: Font
+  let active: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var textWidth: CGFloat = 0
+  @State private var containerWidth: CGFloat = 0
+  @State private var offsetX: CGFloat = 0
+
+  private var overflow: CGFloat { max(0, textWidth - containerWidth) }
 
   var body: some View {
     GeometryReader { proxy in
-      // Natural macOS folder proportions (~1.26:1), never stretched to 16:9
-      let maxH = proxy.size.height * 0.90
-      let maxW = proxy.size.width * 0.82
-      let folderH = min(maxH, maxW / 1.26)
-      let folderW = folderH * 1.26
-      let tabHeight = folderH * 0.135
-      let frontTop = tabHeight + folderH * 0.055
-      let corner = min(15, folderH * 0.115)
-
-      ZStack(alignment: .bottom) {
-        // Rear folder tab + dark anodized slate backplate
-        FolderSilhouetteShape()
-          .fill(
-            LinearGradient(
-              colors: [
-                Color(red: 0.24, green: 0.34, blue: 0.48),
-                Color(red: 0.14, green: 0.19, blue: 0.28)
-              ],
-              startPoint: .topLeading,
-              endPoint: .bottomTrailing
-            )
-          )
-
-        // Crisp translucent paper/sheet edge peeking inside the folder
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-          .fill(
-            LinearGradient(
-              colors: [
-                Color.white.opacity(selected ? 0.34 : 0.20),
-                Color.white.opacity(0.05)
-              ],
-              startPoint: .top,
-              endPoint: .bottom
-            )
-          )
-          .frame(width: max(0, folderW - 22), height: max(0, folderH - frontTop + 8))
-          .offset(y: -4)
-
-        // Sculpted modern frosted sapphire-glass front body
-        RoundedRectangle(cornerRadius: corner, style: .continuous)
-          .fill(
-            LinearGradient(
-              colors: [
-                Color(red: 0.30, green: 0.45, blue: 0.66),
-                Color(red: 0.19, green: 0.29, blue: 0.44),
-                Color(red: 0.13, green: 0.19, blue: 0.30)
-              ],
-              startPoint: .topLeading,
-              endPoint: .bottomTrailing
-            )
-          )
-          // Subtle top-center ambient glass sheen
-          .overlay(
-            RadialGradient(
-              colors: [
-                Color(red: 0.56, green: 0.78, blue: 1.0).opacity(selected ? 0.34 : 0.20),
-                Color.clear
-              ],
-              center: UnitPoint(x: 0.5, y: 0.0),
-              startRadius: 4,
-              endRadius: folderW * 0.72
-            )
-            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-          )
-          // Fine specular lip along the front fold
-          .overlay(
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-              .strokeBorder(
-                LinearGradient(
-                  colors: [
-                    Color.white.opacity(selected ? 0.55 : 0.34),
-                    Color.white.opacity(0.08),
-                    Color.clear
-                  ],
-                  startPoint: .top,
-                  endPoint: .bottom
-                ),
-                lineWidth: 1
-              )
-          )
-          .shadow(color: .black.opacity(0.35), radius: 8, y: -3)
-          .frame(height: max(0, folderH - frontTop))
+      let width = proxy.size.width
+      ZStack(alignment: .leading) {
+        if active && overflow > 2 && !reduceMotion {
+          Text(text)
+            .font(font)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .offset(x: offsetX)
+        } else {
+          Text(text)
+            .font(font)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(width: width, alignment: .leading)
+        }
       }
-      .frame(width: folderW, height: folderH)
-      .clipShape(FolderSilhouetteShape())
-      .overlay(
-        FolderSilhouetteShape()
-          .strokeBorder(
-            Color.white.opacity(selected ? 0.95 : 0.16),
-            lineWidth: selected ? 2.5 : 1
+      .frame(width: width, alignment: .leading)
+      .clipped()
+      .background(
+        Text(text)
+          .font(font)
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+          .hidden()
+          .background(
+            GeometryReader { textGeo in
+              Color.clear.onAppear { textWidth = textGeo.size.width }
+                .onChange(of: text) { _, _ in textWidth = textGeo.size.width }
+            }
           )
       )
-      .shadow(color: .white.opacity(selected ? 0.18 : 0), radius: 14)
-      .shadow(color: .black.opacity(selected ? 0.55 : 0.32), radius: selected ? 20 : 12, y: selected ? 10 : 6)
-      .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+      .onAppear { containerWidth = width }
+      .onChange(of: width) { _, newValue in containerWidth = newValue }
     }
+    .frame(height: 22)
+    .task(id: "\(active)|\(text)|\(Int(overflow))") {
+      offsetX = 0
+      guard active, overflow > 2, !reduceMotion else { return }
+      let travel = overflow + 14
+      let duration = max(1.6, Double(travel) / 42.0)
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(2))
+        guard !Task.isCancelled else { break }
+        withAnimation(.linear(duration: duration)) {
+          offsetX = -travel
+        }
+        try? await Task.sleep(for: .seconds(duration + 1.2))
+        guard !Task.isCancelled else { break }
+        withAnimation(.easeOut(duration: 0.35)) {
+          offsetX = 0
+        }
+      }
+    }
+  }
+}
+
+struct TVFolderGlyph: View {
+  let selected: Bool
+  var width: CGFloat = 46
+
+  var body: some View {
+    let folderW = width
+    let folderH = folderW / 1.26
+    let tabHeight = folderH * 0.145
+    let frontTop = tabHeight + folderH * 0.06
+    let corner = min(7, folderH * 0.16)
+
+    ZStack(alignment: .bottom) {
+      FolderSilhouetteShape()
+        .fill(
+          LinearGradient(
+            colors: [
+              Color(red: 0.35, green: 0.54, blue: 0.80),
+              Color(red: 0.22, green: 0.36, blue: 0.56)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+          )
+        )
+      RoundedRectangle(cornerRadius: corner, style: .continuous)
+        .fill(
+          LinearGradient(
+            colors: [
+              Color(red: 0.48, green: 0.72, blue: 0.98),
+              Color(red: 0.28, green: 0.48, blue: 0.76)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+          )
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: corner, style: .continuous)
+            .strokeBorder(Color.white.opacity(selected ? 0.48 : 0.26), lineWidth: 0.8)
+        )
+        .frame(height: max(0, folderH - frontTop))
+    }
+    .frame(width: folderW, height: folderH)
+    .clipShape(FolderSilhouetteShape())
+    .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
+  }
+}
+
+struct TVFolderTile: View {
+  let title: String
+  let selected: Bool
+
+  var body: some View {
+    HStack(spacing: 16) {
+      TVFolderGlyph(selected: selected, width: 46)
+      Text(title)
+        .font(.system(size: 16, weight: .semibold))
+        .foregroundStyle(.primary)
+        .lineLimit(2)
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Image(systemName: "chevron.right")
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(.white.opacity(selected ? 0.72 : 0.26))
+    }
+    .padding(.horizontal, 18)
+    .frame(height: 76)
+    .background(
+      RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .fill(
+          LinearGradient(
+            colors: [
+              Color.white.opacity(selected ? 0.13 : 0.075),
+              Color.white.opacity(selected ? 0.075 : 0.04)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+          )
+        )
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .strokeBorder(
+          Color.white.opacity(selected ? 0.92 : 0.10),
+          lineWidth: selected ? 2.5 : 1
+        )
+    )
+    .shadow(color: .white.opacity(selected ? 0.16 : 0), radius: 12)
+    .shadow(color: .black.opacity(selected ? 0.45 : 0.20), radius: selected ? 16 : 8, y: selected ? 8 : 4)
   }
 }
 
@@ -814,7 +879,7 @@ struct RootView: View {
             .frame(maxWidth: .infinity, minHeight: 300)
         }
       }
-      LazyVStack(alignment: .leading, spacing: 30) {
+      LazyVStack(alignment: .leading, spacing: 24) {
       ForEach(Array(model.mediaRows.enumerated()), id: \.offset) { row, items in
         HStack(alignment: .top, spacing: 24) {
           ForEach(Array(items.enumerated()), id: \.element.id) { col, item in
@@ -829,14 +894,20 @@ struct RootView: View {
                 model.focus.select(row: row + model.mediaFocusOffset, column: col)
               }
             ) {
+              let isIconFolder = item.isFolder && item.poster == nil
+              Group {
+                if isIconFolder {
+                  TVFolderTile(title: item.title, selected: cardSelected)
+                    .anchorPreference(key: MediaTitleAnchorKey.self, value: .bounds) { anchor in
+                      model.focus.row == row + model.mediaFocusOffset && model.focus.column == col ? [item.id: anchor] : [:]
+                    }
+                    .scaleEffect(cardSelected && !reduceMotion ? 1.035 : 1)
+                    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: cardSelected)
+                    .frame(width: cardWidth)
+                } else {
               VStack(alignment: .leading, spacing: 0) {
-                let isIconFolder = item.isFolder && item.poster == nil
                 let cardHeight = model.activePlugin?.manifest.nativeLibraries?.contains("music") == true && model.section == .bilibili ? cardWidth : (landscape ? max(100, cardWidth * 9 / 16) : max(200, cardWidth * 1.5))
                 Group {
-                  if isIconFolder {
-                    TVFolderArtwork(selected: cardSelected)
-                      .frame(height: cardHeight)
-                  } else {
                     ZStack {
                       if item.isLibraryCollection && singleEpisode == nil && item.poster == nil {
                         LinearGradient(
@@ -849,7 +920,9 @@ struct RootView: View {
                         Image(systemName: "tv").font(.system(size: 40, weight: .light))
                           .foregroundStyle(.white.opacity(0.35))
                       } else {
-                        Artwork(address: singleEpisode?.poster ?? item.poster, placeholder: item.source == "mtv.retroarch" ? "arcade.stick.console.fill" : item.kind == .photo ? "photo" : item.kind == .audio ? "music.note" : "film",
+                        Artwork(address: singleEpisode?.poster ?? item.poster,
+                          fallbackAddress: videoItem.localMetadata?.seriesPoster ?? item.localMetadata?.seriesPoster,
+                          placeholder: item.source == "mtv.retroarch" ? "arcade.stick.console.fill" : item.kind == .photo ? "photo" : item.kind == .audio ? "music.note" : "film",
                           videoURL: videoItem.source == "local" && videoItem.localMetadata?.sourceReachable != false ? videoItem.url.flatMap(URL.init(string:)) : nil)
                       }
                     }.frame(height: cardHeight)
@@ -891,27 +964,35 @@ struct RootView: View {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                           .strokeBorder(Color.white.opacity(cardSelected ? 0.94 : 0), lineWidth: 3)
                       )
-                  }
                 }
                   .brightness(cardSelected ? 0.05 : 0)
                   .scaleEffect(cardSelected && !reduceMotion ? 1.05 : 1)
                   .shadow(color: .white.opacity(!isIconFolder && cardSelected ? 0.18 : 0), radius: 14)
                   .shadow(color: .black.opacity(!isIconFolder && cardSelected ? 0.55 : 0), radius: 22, y: 10)
                   .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82), value: cardSelected)
-                VStack(alignment: isIconFolder ? .center : .leading, spacing: 7) {
-                  Text(item.title).font(.system(size: 16, weight: .semibold))
-                    .multilineTextAlignment(isIconFolder ? .center : .leading)
-                    .lineLimit(2, reservesSpace: true)
-                    .frame(maxWidth: .infinity, alignment: isIconFolder ? .top : .topLeading)
+                VStack(alignment: .leading, spacing: 7) {
+                  let isQuarkItem = model.section == .bilibili && model.activePlugin?.id == "mtv.quark"
+                  Group {
+                    if isQuarkItem {
+                      MarqueeText(text: item.title, font: .system(size: 16, weight: .semibold), active: cardSelected)
+                    } else {
+                      Text(item.title).font(.system(size: 16, weight: .semibold))
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2, reservesSpace: true)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                  }
                     .anchorPreference(key: MediaTitleAnchorKey.self, value: .bounds) { anchor in
                       model.focus.row == row + model.mediaFocusOffset && model.focus.column == col ? [item.id: anchor] : [:]
                     }
-                  if !(item.isFolder && item.subtitle == "文件夹") && !item.subtitle.isEmpty {
+                  if !item.subtitle.isEmpty {
                     Text(item.subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
                       .lineLimit(1)
                   }
                 }.padding(.horizontal, 3).padding(.top, 11).padding(.bottom, 7)
               }.frame(width: cardWidth)
+                }
+              }
             }
             .contextMenu {
               let quickActions = model.itemActionOptions(for: item)
@@ -1154,7 +1235,7 @@ struct DetailView: View {
   var body: some View {
     ZStack(alignment: .bottomLeading) {
       ink.ignoresSafeArea()
-      Artwork(primaryAddresses: backdrops, fallbackAddress: item.poster, fallbackBlur: 18).ignoresSafeArea()
+      Artwork(primaryAddresses: backdrops, fallbackAddress: item.poster ?? item.localMetadata?.seriesPoster, fallbackBlur: 18).ignoresSafeArea()
       LinearGradient(
         colors: [.black.opacity(0.1), ink.opacity(0.35), ink], startPoint: .top, endPoint: .bottom
       ).ignoresSafeArea()
@@ -1234,6 +1315,7 @@ struct DetailView: View {
         case .metadata: Label(L("匹配信息"), systemImage: "wand.and.stars").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
         case .collection: Label(L("选集"), systemImage: "list.bullet.rectangle").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
         case .watchlist: Label(model.watchlist.contains(item) ? L("已想看") : L("想看"), systemImage: model.watchlist.contains(item) ? "checkmark" : "plus").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
+        case .delete: Label(L("删除"), systemImage: "trash").font(.system(size: 18, weight: .medium)).foregroundStyle(.red.opacity(0.92)).padding(.horizontal, 20).padding(.vertical, 16)
         case .actions: Label(L("管理"), systemImage: "ellipsis.circle").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
         default: EmptyView()
         }

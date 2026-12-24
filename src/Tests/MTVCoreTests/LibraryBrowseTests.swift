@@ -78,4 +78,15 @@ struct LibraryBrowseTests {
     #expect(LibraryBrowseOptions.restored(kindRaw: "series", orderRaw: "newestAdded", reversed: false)
       == LibraryBrowseOptions(kind: .series, order: .addedDate, reversed: false))
   }
+
+  @Test func moviesFilterExcludesExtrasCollection() {
+    let movie = MediaItem(id: "m1", title: "Ran", kind: .video)
+    let extras = MediaItem(id: "mtv:library:extras", title: "附加内容", kind: .extras)
+    let moviesOnly = LibraryBrowseOptions(kind: .movies).apply([movie, extras])
+    #expect(moviesOnly.map(\.id) == ["m1"])
+    let allItems = LibraryBrowseOptions(kind: .all).apply([movie, extras])
+    #expect(allItems.map(\.id) == ["m1"])
+    let extrasOnly = LibraryBrowseOptions(kind: .extras).apply([movie, extras])
+    #expect(extrasOnly.map(\.id) == ["mtv:library:extras"])
+  }
 }

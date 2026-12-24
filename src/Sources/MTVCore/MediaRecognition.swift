@@ -247,6 +247,11 @@ public struct LibraryCatalog {
     guard episodes.count == 1, let episode = episodes.first, episode.url != nil else { return nil }
     return episode
   }
+  public func playableFiles(of item: MediaItem) -> [MediaItem] {
+    if !item.isLibraryCollection { return item.url != nil ? [item] : [] }
+    guard let direct = children[item.id] else { return [] }
+    return direct.flatMap { playableFiles(of: $0) }
+  }
   public func displayedChildren(of parent: MediaItem) -> [MediaItem] {
     let values = children[parent.id] ?? []
     guard parent.kind == .series else { return values }
@@ -313,19 +318,70 @@ public struct LibraryCatalog {
       appendVersions(values, key: key, to: &rootCards)
     }
     catalog.root = rootCards
-    var mergedGroups: [(key: String, episodes: [MediaItem])] = []
+    struct MergedSeriesGroup {
+      let key: String
+      var episodes: [MediaItem]
+      var subGroupKeys: Set<String>
+      var seasonLabels: [Int: String]
+    }
+    var mergedGroups: [MergedSeriesGroup] = []
     var canonicalToIndex: [String: Int] = [:]
+    func folderPart(of identityKey: String) -> String {
+      String(identityKey.split(separator: "\n", maxSplits: 1).first ?? "")
+    }
+    func rawArcName(of identityKey: String) -> String {
+      let parts = identityKey.split(separator: "\n", maxSplits: 1)
+      return parts.count > 1 ? String(parts[1]) : ""
+    }
     for key in groups.keys.sorted() {
       let episodes = groups[key]!
       let canonical = episodes.lazy.compactMap { $0.localMetadata?.canonicalSeriesKey }.first
       if let canonical, let existingIndex = canonicalToIndex[canonical] {
-        mergedGroups[existingIndex].episodes.append(contentsOf: episodes)
+        let incomingRoot = folderPart(of: key)
+        let incomingSlots = Set(episodes.compactMap { ep -> String? in
+          guard let s = ep.localMetadata?.season, let e = ep.localMetadata?.episode else { return nil }
+          return "\(s):\(e)"
+        })
+        let existingSlots = Set(mergedGroups[existingIndex].episodes.compactMap { ep -> String? in
+          guard let s = ep.localMetadata?.season, let e = ep.localMetadata?.episode else { return nil }
+          return "\(s):\(e)"
+        })
+        let sameFolderDifferentTitle = !incomingRoot.isEmpty
+          && mergedGroups[existingIndex].subGroupKeys.contains { folderPart(of: $0) == incomingRoot && $0 != key }
+        let overlapCount = incomingSlots.intersection(existingSlots).count
+        if sameFolderDifferentTitle && overlapCount >= 3 {
+          let maxSeason = mergedGroups[existingIndex].episodes.compactMap { $0.localMetadata?.season }.max() ?? 1
+          let nextSeason = max(2, maxSeason + 1)
+          let shifted = episodes.map { ep -> MediaItem in
+            var copy = ep
+            copy.localMetadata?.season = nextSeason
+            if let e = copy.localMetadata?.episode {
+              copy.subtitle = "第 \(nextSeason) 季 · 第 \(e) 集"
+            }
+            return copy
+          }
+          let baseArc = rawArcName(of: mergedGroups[existingIndex].key)
+          let newArc = rawArcName(of: key)
+          if !baseArc.isEmpty, newArc.hasPrefix(baseArc + " ") {
+            let suffix = String(newArc.dropFirst(baseArc.count + 1)).trimmingCharacters(in: .whitespaces)
+            if !suffix.isEmpty {
+              mergedGroups[existingIndex].seasonLabels[nextSeason] = "第 \(nextSeason) 季 · " + suffix.capitalized
+            }
+          }
+          mergedGroups[existingIndex].episodes.append(contentsOf: shifted)
+          mergedGroups[existingIndex].subGroupKeys.insert(key)
+        } else {
+          mergedGroups[existingIndex].episodes.append(contentsOf: episodes)
+          mergedGroups[existingIndex].subGroupKeys.insert(key)
+        }
       } else {
         if let canonical { canonicalToIndex[canonical] = mergedGroups.count }
-        mergedGroups.append((key: key, episodes: episodes))
+        mergedGroups.append(MergedSeriesGroup(key: key, episodes: episodes, subGroupKeys: [key], seasonLabels: [:]))
       }
     }
-    for (key, episodes) in mergedGroups {
+    for group in mergedGroups {
+      let key = group.key
+      let episodes = group.episodes
       let ordered = episodes.sorted { $0.id < $1.id }
       let preferred = ordered.first(where: { $0.localMetadata?.seriesPoster?.contains("image.tmdb.org") == true }) ?? ordered[0]
       let first = preferred
@@ -343,18 +399,27 @@ public struct LibraryCatalog {
             ? $0.id.localizedStandardCompare($1.id) == .orderedAscending : left < right
         }
         let id = seriesID + "\nseason:\(season)"
+        let seasonTitle = group.seasonLabels[season] ?? (season == 0 ? "特别篇" : "第 \(season) 季")
         seasonCards.append(
           MediaItem(
-            id: id, title: season == 0 ? "特别篇" : "第 \(season) 季",
+            id: id, title: seasonTitle,
             subtitle: "\(sorted.count) 个视频", overview: first.localMetadata?.seriesOverview ?? "",
             poster: seriesPoster ?? sorted.lazy.compactMap(\.poster).first, reference: id, kind: .season,
             localMetadata: sorted.contains(where: { $0.localMetadata?.metadataReadFailed == true }) ? LocalMediaMetadata(metadataReadFailed: true) : nil,
             metadataAttribution: first.metadataAttribution, addedAt: sorted.compactMap(\.addedAt).max())
         )
+        let enriched = sorted.map { ep -> MediaItem in
+          var copy = ep
+          if copy.localMetadata?.seriesPoster == nil, let seriesPoster {
+            if copy.localMetadata == nil { copy.localMetadata = LocalMediaMetadata() }
+            copy.localMetadata?.seriesPoster = seriesPoster
+          }
+          return copy
+        }
         var episodeCards: [MediaItem] = []
-        let variants = Dictionary(grouping: sorted) { "\($0.localMetadata!.episode!):\($0.localMetadata!.episodeEnd ?? $0.localMetadata!.episode!)" }
+        let variants = Dictionary(grouping: enriched) { "\($0.localMetadata!.episode!):\($0.localMetadata!.episodeEnd ?? $0.localMetadata!.episode!)" }
         var seen = Set<String>()
-        for episode in sorted {
+        for episode in enriched {
           let key = "\(episode.localMetadata!.episode!):\(episode.localMetadata!.episodeEnd ?? episode.localMetadata!.episode!)"
           if seen.insert(key).inserted { appendVersions(variants[key]!, key: id + ":" + key, to: &episodeCards) }
         }

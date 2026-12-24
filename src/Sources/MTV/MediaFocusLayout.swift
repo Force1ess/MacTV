@@ -22,9 +22,8 @@ struct MediaFocusLayout: Equatable {
 
 extension AppModel {
   var focusedMediaItem: MediaItem? {
-    guard [.home, .library, .bilibili].contains(section), focus.row >= mediaFocusOffset else { return nil }
-    let index = (focus.row - mediaFocusOffset) * gridColumns + focus.column
-    return visibleItems.indices.contains(index) ? visibleItems[index] : nil
+    guard [.home, .library, .bilibili].contains(section) else { return nil }
+    return mediaItem(atRow: focus.row, column: focus.column)
   }
 }
 

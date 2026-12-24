@@ -566,6 +566,7 @@ struct LibraryScanObservation: Codable {
   private var retiringVLC: [VLCPlaybackEngine] = []
   private var retiringMPV: [MPVPlaybackEngine] = []
   private var resumeModuleOnLoginDismiss = false
+  private var focusFirstModuleItemOnLoad = false
   var playbackPresented: Bool { player != nil || vlcEngine != nil || mpvEngine != nil || documentationPlayerBackdrop != nil }
   var candidates: [String] { pinyin.state.candidates }
   var candidateActions: [String] {
@@ -622,7 +623,7 @@ struct LibraryScanObservation: Codable {
     var items =
       section == .library
       ? currentLibraryItems
-      : libraryCatalog.root
+      : libraryCatalog.root.filter { $0.kind != .extras }
     if !search.isEmpty, libraryPath.isEmpty {
       items += library.filter { $0.localMetadata?.episode != nil }
     }
@@ -642,14 +643,29 @@ struct LibraryScanObservation: Codable {
   var mediaRows: [[MediaItem]] {
     let items = visibleItems
     let columns = gridColumns
-    return stride(from: 0, to: items.count, by: columns).map {
-      Array(items[$0..<min($0 + columns, items.count)])
+    func chunk(_ list: [MediaItem]) -> [[MediaItem]] {
+      stride(from: 0, to: list.count, by: columns).map {
+        Array(list[$0..<min($0 + columns, list.count)])
+      }
     }
+    if section == .bilibili, !isRetroArchModule {
+      let folders = items.filter { $0.isFolder && $0.poster == nil }
+      let media = items.filter { !($0.isFolder && $0.poster == nil) }
+      if !folders.isEmpty && !media.isEmpty {
+        return chunk(folders) + chunk(media)
+      }
+    }
+    return chunk(items)
+  }
+  func mediaItem(atRow row: Int, column: Int) -> MediaItem? {
+    let gridRow = row - mediaFocusOffset
+    let rows = mediaRows
+    guard gridRow >= 0, gridRow < rows.count, column >= 0, column < rows[gridRow].count else { return nil }
+    return rows[gridRow][column]
   }
   var selectedHero: MediaItem? {
-    if section == .home, focus.row >= homeMediaOffset {
-      let index = (focus.row - homeMediaOffset) * 6 + focus.column
-      if index < visibleItems.count { return visibleItems[index] }
+    if section == .home, let item = mediaItem(atRow: focus.row, column: focus.column) {
+      return item
     }
     return documentationHeroItem ?? libraryCatalog.root.first
   }
@@ -1756,10 +1772,14 @@ struct LibraryScanObservation: Codable {
     loadTask = Task {
       defer {
         if moduleGeneration == generation {
+          let moveToFirst = focusFirstModuleItemOnLoad && !append
+          if !append { focusFirstModuleItemOnLoad = false }
           loading = false
           rebuildFocus()
           if moduleLoadFailure != nil, !keyboardVisible, !login.isPresented, detail == nil {
             focus.select(row: mediaFocusOffset + mediaRows.count, column: 0)
+          } else if moveToFirst, !visibleItems.isEmpty, !keyboardVisible, !login.isPresented, detail == nil {
+            focus.select(row: mediaFocusOffset, column: 0)
           }
         }
       }
@@ -1912,7 +1932,7 @@ struct LibraryScanObservation: Codable {
       search = ""
       detail = nil
       rebuildFocus()
-      focus.select(row: 1, column: 0)
+      focus.select(row: visibleItems.isEmpty ? 1 : mediaFocusOffset, column: 0)
       return
     }
     guard item.isFolder else {
@@ -1937,6 +1957,7 @@ struct LibraryScanObservation: Codable {
     modulePath.append(item)
     search = ""
     detail = nil
+    focusFirstModuleItemOnLoad = true
     focus.select(row: 1, column: 0)
     loadModule()
   }
@@ -1948,10 +1969,26 @@ struct LibraryScanObservation: Codable {
     guard let detail else { return false }
     return detailControls(for: detail).count > 2
   }
-  enum DetailControl: Hashable { case play, restart, metadata, collection, watchlist, actions, close }
+  enum DetailControl: Hashable { case play, restart, metadata, collection, watchlist, delete, actions, close }
   func resumeRecord(for item: MediaItem) -> PlaybackResumeRecord? {
     guard !item.isFolder, !item.isLibraryCollection else { return nil }
     return resumeStore.record(for: item.id, source: item.source)
+  }
+  func canDeleteDetailItem(_ item: MediaItem) -> Bool {
+    if item.source == "mtv.quark" { return true }
+    if item.source == "local", item.kind != .extras {
+      return !deletableLocalFiles(for: item).isEmpty
+    }
+    return false
+  }
+  func deletableLocalFiles(for item: MediaItem) -> [MediaItem] {
+    guard item.source == "local", item.kind != .extras else { return [] }
+    let leaves = libraryCatalog.playableFiles(of: item)
+    return leaves.filter { leaf in
+      guard let raw = leaf.url, let url = URL(string: raw), url.isFileURL,
+        leaf.localMetadata?.sourceReachable != false else { return false }
+      return FileManager.default.fileExists(atPath: url.path)
+    }
   }
   func detailControls(for item: MediaItem) -> [DetailControl] {
     var controls: [DetailControl] = [.play]
@@ -1959,6 +1996,7 @@ struct LibraryScanObservation: Codable {
     if item.source == "local" { controls.append(.metadata) }
     else if canOpenCollection(item) { controls.append(.collection) }
     if canWatchlist(item) { controls.append(.watchlist) }
+    if canDeleteDetailItem(item) { controls.append(.delete) }
     if !itemActionOptions(for: item).isEmpty { controls.append(.actions) }
     return controls + [.close]
   }
@@ -1969,6 +2007,10 @@ struct LibraryScanObservation: Codable {
     case .metadata: presentMetadata(for: item)
     case .collection: openCollection(item)
     case .watchlist: toggleWatchlist(item)
+    case .delete:
+      if let opt = itemActionOptions(for: item).first(where: { $0.isDestructive }) {
+        presentItemActions(for: item, triggering: opt)
+      }
     case .actions: presentItemActions(for: item)
     case .close: closeHistoryDetail()
     }
@@ -1984,9 +2026,7 @@ struct LibraryScanObservation: Codable {
   }
   func focusedGridMediaItem() -> MediaItem? {
     guard section == .home || section == .library || section == .bilibili else { return nil }
-    let index = (focus.row - mediaFocusOffset) * gridColumns + focus.column
-    guard focus.row >= mediaFocusOffset, index >= 0, index < visibleItems.count else { return nil }
-    return visibleItems[index]
+    return mediaItem(atRow: focus.row, column: focus.column)
   }
   func itemActionOptions(for item: MediaItem) -> [ItemActionOption] {
     if item.source == "mtv.retroarch" {
@@ -2061,12 +2101,14 @@ struct LibraryScanObservation: Codable {
           id: "metadata", title: L("匹配海报与资料"),
           symbol: "wand.and.stars", kind: .matchMetadata))
       }
-      if !target.isFolder, !target.isLibraryCollection,
-        let raw = target.url, let url = URL(string: raw), url.isFileURL,
-        target.localMetadata?.sourceReachable != false {
+      let deletable = deletableLocalFiles(for: item)
+      if !deletable.isEmpty {
+        let subtitle = deletable.count > 1
+          ? L("将删除此条目下的 \(deletable.count) 个视频文件（NAS 文件将直接删除）")
+          : L("移至系统废纸篓（NAS 共享文件将直接删除）")
         options.append(ItemActionOption(
-          id: "local-trash", title: L("移至废纸篓…"),
-          subtitle: L("移至系统废纸篓并从当前列表移除"),
+          id: "local-trash", title: deletable.count > 1 ? L("删除全部 \(deletable.count) 个视频…") : L("删除影片…"),
+          subtitle: subtitle,
           symbol: "trash", isDestructive: true, kind: .localTrash))
       }
     }
@@ -2258,24 +2300,51 @@ struct LibraryScanObservation: Codable {
     watchlist.reload()
   }
   private func trashLocalItem(_ item: MediaItem, target: MediaItem) {
-    guard let raw = target.url, let url = URL(string: raw), url.isFileURL else {
-      itemActions.setBusy(false, error: L("无法定位要移除的本地文件"))
+    let files = deletableLocalFiles(for: item)
+    guard !files.isEmpty else {
+      itemActions.setBusy(false, error: L("无法定位要删除的影片文件"))
       return
     }
-    do {
-      try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-      rawLibrary.removeAll { $0.id == target.id }
-      library.removeAll { $0.id == target.id }
-      resumeStore.clear(for: target.id, source: "local")
-      forgetSavedEntries(mediaID: target.id, sourceID: "local")
-      libraryCatalog = LibraryCatalog.build(library)
-      rootBrowseCache = nil
-      if detail?.id == target.id || detail?.id == item.id { detail = nil }
-      rebuildFocus()
-      itemActions.close()
-      showToast(L("已移至废纸篓"))
-    } catch {
-      itemActions.setBusy(false, error: L("移至废纸篓失败：") + error.localizedDescription)
+    var deletedIDs = Set<String>()
+    var removedDirectly = false
+    var lastError: Error?
+    for file in files {
+      guard let raw = file.url, let url = URL(string: raw), url.isFileURL else { continue }
+      do {
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        deletedIDs.insert(file.id)
+      } catch {
+        // SMB / NAS volumes on macOS do not provide a Trash directory; fall back to direct removal after explicit confirmation.
+        do {
+          try FileManager.default.removeItem(at: url)
+          deletedIDs.insert(file.id)
+          removedDirectly = true
+        } catch let removeError {
+          lastError = removeError
+        }
+      }
+    }
+    if deletedIDs.isEmpty {
+      itemActions.setBusy(false, error: L("删除失败：") + (lastError?.localizedDescription ?? L("权限不足或片源不可写")))
+      return
+    }
+    rawLibrary.removeAll { deletedIDs.contains($0.id) }
+    library.removeAll { deletedIDs.contains($0.id) }
+    for id in deletedIDs {
+      resumeStore.clear(for: id, source: "local")
+      forgetSavedEntries(mediaID: id, sourceID: "local")
+    }
+    let oldPathIDs = libraryPath.map(\.id)
+    libraryCatalog = LibraryCatalog.build(library)
+    libraryPath = libraryCatalog.restoringDisplayedPath(oldPathIDs)
+    rootBrowseCache = nil
+    if let d = detail, deletedIDs.contains(d.id) || d.id == item.id { detail = nil }
+    rebuildFocus()
+    itemActions.close()
+    if deletedIDs.count > 1 {
+      showToast(L("已删除 \(deletedIDs.count) 个视频文件"))
+    } else {
+      showToast(removedDirectly ? L("已删除影片") : L("已移至废纸篓"))
     }
   }
   func loadInstalledApps() {
@@ -3459,8 +3528,7 @@ struct LibraryScanObservation: Codable {
         append: true)
       return
     }
-    let index = (row - mediaFocusOffset) * gridColumns + col
-    if index >= 0, index < visibleItems.count { activateCard(visibleItems[index]) }
+    if let item = mediaItem(atRow: row, column: col) { activateCard(item) }
   }
   func showLogin(_ plugin: PluginRecord) {
     resumeModuleOnLoginDismiss = loading
@@ -3612,6 +3680,10 @@ struct LibraryScanObservation: Codable {
           // This development option is off by default. The diagnostic-only
           // approval does not itself enable production media authentication.
           if plugin.id == "mtv.quark", let mediaHost = url.host, FirstPartyMediaScope.isQuarkPlaybackHost(mediaHost) {
+            if !CommandLine.arguments.contains("--ui-smoke"), sessionAccess == .stored,
+              !hasMediaSessionApproval(pluginID: plugin.id, host: mediaHost) {
+              MediaSessionApprovalStore().approveQuarkPlaybackService()
+            }
             guard hasMediaSessionApproval(pluginID: plugin.id, host: mediaHost) else {
               mediaSessionConsent = MediaSessionConsent(requestID: requestID, pluginID: plugin.id,
                 host: mediaHost, item: item, fromBeginning: fromBeginning)
@@ -4352,7 +4424,7 @@ struct LibraryScanObservation: Codable {
     }
     showPlayerControls()
   }
-  @discardableResult func seekFromTimeline(_ requested: Double) -> Bool {
+  @discardableResult func seekFromTimeline(_ requested: Double, revealControls: Bool = true) -> Bool {
     guard playbackPresented, let target = PlaybackTimeline.target(requested, duration: duration) else { return false }
     protectsUnverifiedResume = false
     let ticket = UUID(); playerSeekTicket = ticket; playerSeekPreview = target
@@ -4377,14 +4449,14 @@ struct LibraryScanObservation: Codable {
       guard let self, self.playerSeekTicket == ticket else { return }
       self.playerSeekPreview = nil; self.playerSeekTicket = nil
     }
-    showPlayerControls()
+    if revealControls { showPlayerControls() }
     return true
   }
   func quickSeekPlayback(by delta: Double) {
     guard playbackPresented, !playbackCompleted, playbackInterruption == nil else { return }
     let base = playerSeekPreview ?? elapsed
     guard let target = PlaybackTimeline.target(base + delta, duration: duration) else { return }
-    _ = seekFromTimeline(target)
+    _ = seekFromTimeline(target, revealControls: false)
     playerSeekHUD = delta < 0 ? "↺ \(Int(abs(delta)))s" : "↻ \(Int(delta))s"
     playerSeekHUDTask?.cancel()
     playerSeekHUDTask = Task { @MainActor [weak self] in

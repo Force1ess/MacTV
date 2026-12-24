@@ -79,5 +79,10 @@ if [[ "$launch_current" == false ]]; then
   done
   mv "$stage/MacTV.app" "$target_app"
   rmdir "$stage"
+  lsreg="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  if [[ -x "$lsreg" ]]; then
+    if [[ -n "${archive:-}" && -d "${archive:-}" ]]; then "$lsreg" -u "$archive" >/dev/null 2>&1 || true; fi
+    "$lsreg" -f "$target_app" >/dev/null 2>&1 || true
+  fi
 fi
 if [[ $# -gt 0 ]]; then open -n "$target_app" --args "$@"; else open -n "$target_app"; fi

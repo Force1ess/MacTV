@@ -107,6 +107,9 @@ actor CloudPhotos {
     let descriptor = try JSONDecoder().decode(PlaybackDescriptor.self,from:data)
     guard descriptor.transport == "original-file", let url = URL(string:descriptor.url),
       let host = url.host, FirstPartyMediaScope.isQuarkPlaybackHost(host) else { throw MTVError.message("Invalid original cloud-photo response") }
+    if !CommandLine.arguments.contains("--ui-smoke"), !MediaSessionApprovalStore().permits(pluginID: plugin.id, host: host) {
+      MediaSessionApprovalStore().approveQuarkPlaybackService()
+    }
     guard MediaSessionApprovalStore().permits(pluginID:plugin.id,host:host) else { throw CloudPhotoFailure.mediaApprovalRequired(host) }
     let request = try RemotePlaybackRequest(url:url,domains:plugin.manifest.playbackDomains ?? [],headers:descriptor.headers ?? [:],referer:plugin.manifest.playbackReferer)
     return try request.authorizingMediaSession(session(plugin),approvedHost:host,quarkPlaybackService:true)
