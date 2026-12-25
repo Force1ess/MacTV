@@ -99,7 +99,7 @@ import SwiftUI
     }
     return files.filter(isBundledRegularFile).map { file in
       let relative = String(file.path.dropFirst(root.path.count + 1))
-      return Notice(id: relative, title: relative == "MacTV-LICENSE.txt" ? "MacTV · GPL-3.0" : relative == "Attribution/DEPENDENCY-NOTICES.txt" ? L("Third-party Acknowledgements") :
+      return Notice(id: relative, title: relative == "MacTV-LICENSE.txt" ? "MacTV · MITNC-1.1" : relative == "Attribution/DEPENDENCY-NOTICES.txt" ? L("Third-party Acknowledgements") :
         relative.replacingOccurrences(of: "/licenses/", with: " · ").replacingOccurrences(of: "/", with: " · "), file: file)
     }.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
   }

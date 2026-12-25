@@ -2,7 +2,7 @@
 
 [简体中文](THIRD-PARTY.zh-CN.md)
 
-MacTV's own code uses the root GPL-3.0 license. Third-party files retain their original copyright notices and licenses.
+MacTV's own code uses the root MITNC-1.1 (MIT + No Capture License) license. Third-party files and dependencies retain their original copyright notices and licenses.
 
 | Component | Source | Current handling |
 | --- | --- | --- |

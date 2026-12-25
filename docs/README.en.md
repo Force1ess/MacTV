@@ -53,7 +53,7 @@ Browse your poster wall with a remote or trackpad, play movies from disks and cl
 
 [Build a plugin](PLUGIN-DEVELOPMENT.md) · [Build from source](BUILDING.md) · [Contribute](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-MacTV is licensed under [GPL-3.0](../LICENSE). [Third-party notices](THIRD-PARTY.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
+MacTV is licensed under [MITNC-1.1](../LICENSE) (MIT + No Capture License). [Third-party notices](THIRD-PARTY.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
 
 ## Contributors
 

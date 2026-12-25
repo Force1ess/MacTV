@@ -53,7 +53,7 @@
 
 [插件开发](docs/PLUGIN-DEVELOPMENT.zh-CN.md) · [从源码构建](docs/BUILDING.zh-CN.md) · [参与贡献](docs/CONTRIBUTING.md) · [更新记录](docs/CHANGELOG.md)
 
-MacTV 采用 [GPL-3.0](LICENSE)。[第三方说明](docs/THIRD-PARTY.zh-CN.md) · [隐私与权限](docs/PRIVACY.zh-CN.md) · [安全问题](docs/SECURITY.md)
+MacTV 采用 [MITNC-1.1](LICENSE)（MIT + No Capture License）。[第三方说明](docs/THIRD-PARTY.zh-CN.md) · [隐私与权限](docs/PRIVACY.zh-CN.md) · [安全问题](docs/SECURITY.md)
 
 ## 贡献者
 
