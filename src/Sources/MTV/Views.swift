@@ -1347,14 +1347,7 @@ struct KeyboardScreen: View {
           HStack {
             Label(model.keyboardTitle, systemImage: "iphone.gen3.radiowaves.left.and.right")
               .font(.system(size: 30, weight: .bold))
-            Spacer()
-            Button { model.handle(.back) } label: {
-              Image(systemName: "xmark")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 36, height: 36)
-                .background(.primary.opacity(0.08), in: Circle())
-            }.buttonStyle(.plain).focusable(false)
+          Spacer()
           }
 
           HStack(spacing: 36) {

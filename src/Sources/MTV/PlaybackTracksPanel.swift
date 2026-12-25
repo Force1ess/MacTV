@@ -11,11 +11,6 @@ struct PlaybackTracksPanel: View {
         HStack {
           Text(controller.kind.title).font(.system(size: 30, weight: .bold))
           Spacer()
-          Button { controller.close() } label: {
-            Image(systemName: "xmark")
-              .font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
-              .frame(width: 36, height: 36).background(.primary.opacity(0.08), in: Circle())
-          }.buttonStyle(.plain).focusable(false).accessibilityLabel(L("关闭"))
         }
         if controller.loading { ProgressView(L("读取中…")) }
         if controller.busy { ProgressView(L("应用中…")) }

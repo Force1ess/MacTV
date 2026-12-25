@@ -81,11 +81,6 @@ struct TVNavigationPanel: View {
         HStack {
           Text(L("顶部导航")).font(.system(size: 30, weight: .bold))
           Spacer()
-          Button { model.navigationCustomizationVisible = false } label: {
-            Image(systemName: "xmark")
-              .font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
-              .frame(width: 36, height: 36).background(.primary.opacity(0.08), in: Circle())
-          }.buttonStyle(.plain).focusable(false).accessibilityLabel(L("关闭"))
         }
         VStack(spacing: 10) {
           ForEach(Array(TVNavigationTab.customizable.enumerated()), id: \.element) { index, tab in

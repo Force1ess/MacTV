@@ -95,11 +95,6 @@ struct TVAppearancePanel: View {
         HStack {
           Text(L("外观")).font(.system(size: 30, weight: .bold))
           Spacer()
-          Button { model.appearanceVisible = false } label: {
-            Image(systemName: "xmark")
-              .font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
-              .frame(width: 36, height: 36).background(.primary.opacity(0.08), in: Circle())
-          }.buttonStyle(.plain).focusable(false).accessibilityLabel(L("关闭"))
         }
         VStack(alignment: .leading, spacing: 10) {
           Text(L("主题")).font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)

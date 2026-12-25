@@ -186,7 +186,7 @@ import SwiftUI
 
   private func route(_ req: PhoneCompanionHTTPRequest) -> Data {
     switch (req.method, req.path) {
-    case ("GET", "/"), ("GET", "/index.html"):
+    case ("GET", "/"), ("GET", "/index.html"), ("HEAD", "/"):
       return PhoneCompanionHTTP.response(
         contentType: "text/html; charset=utf-8",
         body: Data(Self.webAppHTML(fixedURL: fixedURLString).utf8)
@@ -457,7 +457,7 @@ import SwiftUI
           document.getElementById('pairCard').style.display = ok ? 'none' : 'block';
           document.getElementById('mainApp').style.display = ok ? 'block' : 'none';
           if (ok) {
-            document.getElementById('shortcutCode').textContent = 'POST \(fixedURL)/api/input\nAuthorization: Bearer ' + token;
+            document.getElementById('shortcutCode').textContent = 'POST \(fixedURL)/api/input\\nAuthorization: Bearer ' + token;
           }
         }
 
@@ -561,13 +561,6 @@ struct PhoneCompanionPanel: View {
           Label(L("手机遥控与输入"), systemImage: "iphone.gen3.radiowaves.left.and.right")
             .font(.system(size: 30, weight: .bold))
           Spacer()
-          Button { service.isPanelPresented = false } label: {
-            Image(systemName: "xmark")
-              .font(.system(size: 15, weight: .semibold))
-              .foregroundStyle(.secondary)
-              .frame(width: 36, height: 36)
-              .background(.primary.opacity(0.08), in: Circle())
-          }.buttonStyle(.plain).focusable(false)
         }
 
         HStack(spacing: 34) {
