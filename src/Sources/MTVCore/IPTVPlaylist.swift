@@ -95,7 +95,7 @@ public enum IPTVPlaylist {
         let displayTitle = commaSplit.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let tvgName = attrs["tvg-name"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         pendingTitle = !displayTitle.isEmpty ? displayTitle : (!tvgName.isEmpty ? tvgName : nil)
-        let grp = (attrs["group-title"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let grp = cleanGroupTitle(attrs["group-title"] ?? "")
         pendingGroup = grp.isEmpty ? "其他频道" : grp
         if let logoRaw = attrs["tvg-logo"], let logo = isValidSourceURL(logoRaw) {
           pendingLogo = logo
@@ -168,6 +168,25 @@ public enum IPTVPlaylist {
       return true
     }
     return false
+  }
+
+  public static func cleanGroupTitle(_ raw: String) -> String {
+    var scalars = Array(raw.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars)
+    while let first = scalars.first {
+      let v = first.value
+      let isLeadingNoise = first.properties.isEmojiPresentation
+        || v == 0xFE0F || v == 0x200D || v == 0x20E3
+        || (0x2600...0x27BF).contains(v)
+        || (0x1F300...0x1FAFF).contains(v)
+        || CharacterSet.whitespacesAndNewlines.contains(first)
+      if isLeadingNoise {
+        scalars.removeFirst()
+      } else {
+        break
+      }
+    }
+    let cleaned = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+    return cleaned.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
   }
 
   private static func normalizedChannelKey(_ title: String) -> String {

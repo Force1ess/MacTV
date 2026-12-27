@@ -672,6 +672,23 @@ extension AppModel {
         self.presentMoonlightHostInput()
       }
     )
+    if !moonlightSelectedHost.isEmpty {
+      let hostToRemove = moonlightSelectedHost
+      hostItems.append(
+        ContextSidebarItem(
+          id: "ml.removeHost",
+          title: L("移除当前主机"),
+          subtitle: hostToRemove,
+          symbol: "trash",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.removeMoonlightHost(hostToRemove)
+        }
+      )
+    }
 
     let qualityItems: [ContextSidebarItem] = MoonlightQualityPreset.allCases.map { preset in
       ContextSidebarItem(
@@ -755,13 +772,16 @@ extension AppModel {
       )
     }
 
-    let allGroups = [""] + IPTVPlaylist.groups(in: iptvChannels).prefix(18)
+    let recentPrefix = iptvRecentTitles.isEmpty ? [] : ["__recent__"]
+    let allGroups = [""] + recentPrefix + IPTVPlaylist.groups(in: iptvChannels).prefix(18)
     let groupItems: [ContextSidebarItem] = allGroups.map { grp in
-      ContextSidebarItem(
+      let title = grp.isEmpty ? L("全部频道") : (grp == "__recent__" ? L("最近观看") : grp)
+      let sym = grp.isEmpty ? "tv" : (grp == "__recent__" ? "clock.arrow.circlepath" : "rectangle.stack")
+      return ContextSidebarItem(
         id: "iptv.grp.\(grp)",
-        title: grp.isEmpty ? L("全部频道") : grp,
+        title: title,
         subtitle: nil,
-        symbol: grp.isEmpty ? "tv" : "rectangle.stack",
+        symbol: sym,
         isActive: iptvSelectedGroup == grp,
         badge: nil
       ) { [weak self] in
@@ -799,6 +819,22 @@ extension AppModel {
         self.presentIPTVSourceInput()
       }
     )
+    if let activeCustom = iptvSources.first(where: { $0.id == iptvSelectedSourceID && !$0.isBuiltIn }) {
+      sourceItems.append(
+        ContextSidebarItem(
+          id: "iptv.removeSource",
+          title: L("移除当前自定义源"),
+          subtitle: activeCustom.name,
+          symbol: "trash",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.removeCustomIPTVSource(activeCustom.id)
+        }
+      )
+    }
     sourceItems.append(
       ContextSidebarItem(
         id: "iptv.refresh",
@@ -936,6 +972,20 @@ extension AppModel {
         }
       )
     }
+    toolItems.append(
+      ContextSidebarItem(
+        id: "ne.freeOnly",
+        title: L("仅看可直听"),
+        subtitle: neteaseFreeOnly ? L("已隐藏 VIP 曲目") : L("自动跳过 VIP 曲目"),
+        symbol: neteaseFreeOnly ? "checkmark.circle.fill" : "music.note.list",
+        isActive: neteaseFreeOnly,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.toggleNetEaseFreeOnly()
+      }
+    )
     toolItems.append(
       ContextSidebarItem(
         id: "ne.refresh",

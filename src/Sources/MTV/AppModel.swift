@@ -301,8 +301,11 @@ struct LibraryScanObservation: Codable {
   var iptvLoadedSourceID: String = ""
   @Published var iptvChannels: [IPTVChannel] = []
   @Published var iptvSelectedGroup: String = ""
+  @Published var iptvRecentTitles: [String] = IPTVService.loadRecentChannelTitles()
   @Published var youtubeFeed: YouTubeChannelFeed = .featured
   @Published var neteaseChart: NetEaseChart = .hot
+  @Published var neteaseFreeOnly: Bool = false
+  var neteaseTracksCache: [NetEaseTrack] = []
   private var bilibiliLastSearch = ""
   var hasBilibiliTabs: Bool { section == .bilibili && activePlugin?.id == "mtv.bilibili" }
   var isRetroArchModule: Bool { section == .bilibili && activePlugin?.id == "mtv.retroarch" }
@@ -561,7 +564,13 @@ struct LibraryScanObservation: Codable {
       "sessionAccess": value.sessionAccess == .guest ? "guest" : "stored", "currentID": value.currentID]
   }
   var hasInPlayerEpisodes: Bool { detailShelf.hasShelfItems }
-  var playerControlIndices: [Int] { [10, 0, 1, 2, 7, 3, 4, 8] + (hasInPlayerEpisodes ? [12] : []) + (hasBilibiliQualityMenu ? [11] : []) }
+  var isLiveBroadcastPlayback: Bool { playbackSourceID == "mtv.iptv" }
+  var playerControlIndices: [Int] {
+    if isLiveBroadcastPlayback {
+      return [10, 1, 7, 3] + (hasInPlayerEpisodes ? [12] : [])
+    }
+    return [10, 0, 1, 2, 7, 3, 4, 8] + (hasInPlayerEpisodes ? [12] : []) + (hasBilibiliQualityMenu ? [11] : [])
+  }
   @Published private(set) var loadingNextVideo = false
   func adjacentVideo(_ direction: Int) -> MediaItem? {
     guard let current = playingItem else { return nil }
@@ -3898,6 +3907,8 @@ struct LibraryScanObservation: Codable {
         if playerControlsVisible {
           if playerTimelineFocused { movePlayerScrub(acceleratedSeekDelta(direction: -1)) } else { resetSeekAcceleration(); movePlayerControl(-1) }
           showPlayerControls()
+        } else if isLiveBroadcastPlayback {
+          stepVideo(-1)
         } else {
           quickSeekPlayback(by: acceleratedSeekDelta(direction: -1))
         }
@@ -3905,12 +3916,14 @@ struct LibraryScanObservation: Codable {
         if playerControlsVisible {
           if playerTimelineFocused { movePlayerScrub(acceleratedSeekDelta(direction: 1)) } else { resetSeekAcceleration(); movePlayerControl(1) }
           showPlayerControls()
+        } else if isLiveBroadcastPlayback {
+          stepVideo(1)
         } else {
           quickSeekPlayback(by: acceleratedSeekDelta(direction: 1))
         }
       case .up:
         if playerControlsVisible {
-          if playerScrub == nil { beginPlayerScrub() }
+          if !isLiveBroadcastPlayback, playerScrub == nil { beginPlayerScrub() }
         } else {
           adjustPlaybackVolumeWithHUD(PlaybackVolumeControl.step)
         }

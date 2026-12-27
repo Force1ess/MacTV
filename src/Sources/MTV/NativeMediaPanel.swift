@@ -23,6 +23,7 @@ import SwiftUI
   @Published private(set) var videoPlayer: AVPlayer?
   @Published private(set) var audioArtwork: NSImage?
   @Published private(set) var lyrics: [LyricLine] = []
+  @Published var queuePositionLabel: String = ""
   @Published private(set) var message = ""
   @Published private(set) var icloudProgress: Double?
   @Published private(set) var details: ApplePhotosLibrary.AssetDetails?
@@ -294,10 +295,11 @@ import SwiftUI
     }
   }
 
-  func openRemoteAudio(_ item: MediaItem, url: URL, headers: [String: String] = [:], artworkURL: URL? = nil, lyrics: [LyricLine] = []) {
+  func openRemoteAudio(_ item: MediaItem, url: URL, headers: [String: String] = [:], artworkURL: URL? = nil, lyrics: [LyricLine] = [], queueLabel: String = "") {
     close()
     self.item = item
     self.lyrics = lyrics
+    self.queuePositionLabel = queueLabel
     let attempt = generation
     mode = .audio
     let asset = AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
@@ -511,7 +513,9 @@ import SwiftUI
       return
     }
     guard let player, duration > 0 else { return }
-    player.seek(to: CMTime(seconds: min(max(0, elapsed + offset), duration), preferredTimescale: 600))
+    let target = min(max(0, elapsed + offset), duration)
+    elapsed = target
+    player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
   }
 
   func close() {
@@ -700,16 +704,24 @@ struct NativeMediaPanel: View {
         }
 
       case .audio:
-        VStack(spacing: 26) {
+        ZStack {
           if let image = controller.audioArtwork {
-            Image(nsImage: image).resizable().scaledToFit().frame(width: 280, height: 280)
-              .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-              .shadow(color: .black.opacity(0.6), radius: 24, y: 12)
-          } else {
-            Image(systemName: "music.note").font(.system(size: 100)).foregroundStyle(.white.opacity(0.75))
+            Image(nsImage: image).resizable().scaledToFill()
+              .blur(radius: 72)
+              .opacity(0.22)
+              .ignoresSafeArea()
+            Color.black.opacity(0.45).ignoresSafeArea()
           }
-          Text(controller.item?.title ?? "").font(.system(size: 40, weight: .bold))
-          Text(controller.item?.subtitle ?? "").font(.title2).foregroundStyle(.secondary)
+          VStack(spacing: 24) {
+            if let image = controller.audioArtwork {
+              Image(nsImage: image).resizable().scaledToFit().frame(width: 280, height: 280)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .shadow(color: .black.opacity(0.65), radius: 28, y: 14)
+            } else {
+              Image(systemName: "music.note").font(.system(size: 100)).foregroundStyle(.white.opacity(0.75))
+            }
+            Text(controller.item?.title ?? "").font(.system(size: 40, weight: .bold))
+            Text(controller.item?.subtitle ?? "").font(.title2).foregroundStyle(.secondary)
           if !controller.lyrics.isEmpty {
             let activeIdx = NetEaseMusicCatalog.activeLyricIndex(in: controller.lyrics, at: controller.elapsed) ?? 0
             VStack(spacing: 8) {
@@ -744,12 +756,22 @@ struct NativeMediaPanel: View {
               }.font(.system(size: 14).monospacedDigit()).foregroundStyle(.secondary).frame(width: 620)
             }
           }
-          HStack(spacing: 20) {
-            Text(LT(controller.audioState.capitalized)).foregroundStyle(.secondary)
-            Label("\(Int(controller.volume * 100))%", systemImage: controller.volume == 0 ? "speaker.slash" : "speaker.wave.2")
-              .foregroundStyle(.secondary)
+            HStack(spacing: 20) {
+              Label(
+                controller.audioState == "playing" ? L("正在播放") :
+                  controller.audioState == "paused" ? L("已暂停") :
+                  controller.audioState == "buffering" || controller.audioState == "loading" ? L("缓冲中") :
+                  LT(controller.audioState.capitalized),
+                systemImage: controller.paused ? "pause.fill" : "play.fill"
+              ).foregroundStyle(.secondary)
+              if !controller.queuePositionLabel.isEmpty {
+                Text(controller.queuePositionLabel).foregroundStyle(.secondary).monospacedDigit()
+              }
+              Label("\(Int(controller.volume * 100))%", systemImage: controller.volume == 0 ? "speaker.slash" : "speaker.wave.2")
+                .foregroundStyle(.secondary)
+            }
+            Text(L("← → 快进/快退 15 秒   ·   ↑ ↓ 切歌   ·   确认 播放/暂停")).font(.system(size: 15)).foregroundStyle(.secondary)
           }
-          Text(L("← → 快进/快退 15 秒   ·   ↑ ↓ 切歌   ·   确认 播放/暂停")).font(.system(size: 15)).foregroundStyle(.secondary)
         }
       }
 

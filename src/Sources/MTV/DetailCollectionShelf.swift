@@ -510,6 +510,9 @@ struct PlayerEpisodesPanel: View {
     if shelf.groups.indices.contains(shelf.selectedGroupIndex), shelf.groups[shelf.selectedGroupIndex].title == "分 P" {
       return "P\(index + 1)"
     }
+    if item.source == "mtv.iptv" || item.source == "mtv.youtube" {
+      return item.title
+    }
     if item.source == "mtv.bilibili" {
       return item.subtitle.isEmpty ? "第 \(index + 1) 条" : String(format: "%02d · %@", index + 1, item.subtitle)
     }
@@ -517,6 +520,9 @@ struct PlayerEpisodesPanel: View {
   }
 
   private func secondaryFilename(_ item: MediaItem) -> String {
+    if item.source == "mtv.iptv" || item.source == "mtv.youtube" {
+      return item.subtitle.isEmpty ? item.overview : item.subtitle
+    }
     if item.source == "local", let raw = item.url, let url = URL(string: raw) {
       let name = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
       if !name.isEmpty { return name }
@@ -686,9 +692,14 @@ struct PlayerEpisodesPanel: View {
   }
 
   private var footerHint: some View {
-    let hint = shelf.hasMultipleSeasons
-      ? L("↑ ↓ 选集 · 顶部 ← → 切组 · 确认 切换 · 返回 关闭")
-      : L("↑ ↓ 选集 · 确认 切换 · 返回 关闭")
+    let hint: String
+    if model.isLiveBroadcastPlayback {
+      hint = L("↑ ↓ 选台 · 确认 切换 · 返回 关闭")
+    } else if shelf.hasMultipleSeasons {
+      hint = L("↑ ↓ 选集 · 顶部 ← → 切组 · 确认 切换 · 返回 关闭")
+    } else {
+      hint = L("↑ ↓ 选集 · 确认 切换 · 返回 关闭")
+    }
     return Text(hint)
       .font(.system(size: 12))
       .foregroundStyle(.white.opacity(0.55))

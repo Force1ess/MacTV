@@ -110,6 +110,16 @@ extension AppModel {
     if isMoonlightModule { loadMoonlight() }
   }
 
+  func removeMoonlightHost(_ host: String) {
+    let remaining = MoonlightService.removeHost(host)
+    moonlightHosts = remaining
+    if moonlightSelectedHost.caseInsensitiveCompare(host) == .orderedSame {
+      moonlightSelectedHost = remaining.first?.host ?? ""
+    }
+    showToast(L("已移除主机：\(host)"))
+    if isMoonlightModule { loadMoonlight() }
+  }
+
   func setMoonlightQuality(_ preset: MoonlightQualityPreset) {
     moonlightQuality = preset
     MoonlightService.saveQualityPreset(preset)
@@ -205,7 +215,7 @@ extension AppModel {
         iptvChannels = channels
         iptvLoadedSourceID = source.id
         let groups = IPTVPlaylist.groups(in: channels)
-        if !iptvSelectedGroup.isEmpty && !groups.contains(iptvSelectedGroup) {
+        if !iptvSelectedGroup.isEmpty && iptvSelectedGroup != "__recent__" && !groups.contains(iptvSelectedGroup) {
           iptvSelectedGroup = ""
         }
         loading = false
@@ -221,17 +231,30 @@ extension AppModel {
 
   func applyIPTVFilter(query: String = "") {
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    let filtered = iptvChannels.filter { ch in
-      let matchGroup = iptvSelectedGroup.isEmpty || ch.group == iptvSelectedGroup
-      let matchQuery = q.isEmpty || ch.title.localizedCaseInsensitiveContains(q) || ch.group.localizedCaseInsensitiveContains(q)
-      return matchGroup && matchQuery
+    let filtered: [IPTVChannel]
+    if iptvSelectedGroup == "__recent__" {
+      let recentOrder = iptvRecentTitles
+      var matched: [IPTVChannel] = []
+      for title in recentOrder {
+        if let ch = iptvChannels.first(where: { $0.title.caseInsensitiveCompare(title) == .orderedSame }),
+           q.isEmpty || ch.title.localizedCaseInsensitiveContains(q) || ch.group.localizedCaseInsensitiveContains(q) {
+          matched.append(ch)
+        }
+      }
+      filtered = matched
+    } else {
+      filtered = iptvChannels.filter { ch in
+        let matchGroup = iptvSelectedGroup.isEmpty || ch.group == iptvSelectedGroup
+        let matchQuery = q.isEmpty || ch.title.localizedCaseInsensitiveContains(q) || ch.group.localizedCaseInsensitiveContains(q)
+        return matchGroup && matchQuery
+      }
     }
     online = filtered.prefix(240).map { ch in
       MediaItem(
         id: ch.id,
         title: ch.title,
         subtitle: "\(ch.group) · 直播",
-        overview: ch.streamURL.absoluteString,
+        overview: ch.backupURLs.isEmpty ? "" : L("多线路自动优选"),
         poster: ch.logoURL?.absoluteString,
         url: ch.streamURL.absoluteString,
         source: "mtv.iptv",
@@ -277,14 +300,24 @@ extension AppModel {
     showToast(L("已添加直播源：\(added.name)"))
   }
 
+  func removeCustomIPTVSource(_ sourceID: String) {
+    let updated = IPTVService.removeCustomSource(id: sourceID)
+    iptvSources = updated
+    if iptvSelectedSourceID == sourceID, let fallback = updated.first {
+      selectIPTVSource(fallback.id)
+    }
+    showToast(L("已移除自定义直播源"))
+  }
+
   func playIPTVChannel(_ item: MediaItem) {
     guard let raw = item.url ?? item.reference, let primaryURL = IPTVPlaylist.isValidSourceURL(raw) else {
       showToast(L("无效的直播流地址"))
       return
     }
+    iptvRecentTitles = IPTVService.recordRecentChannel(title: item.title)
     let siblings = online.filter { $0.source == "mtv.iptv" }
     if siblings.count > 1 {
-      let title = iptvSelectedGroup.isEmpty ? L("电视直播") : iptvSelectedGroup
+      let title = iptvSelectedGroup.isEmpty ? L("电视直播") : (iptvSelectedGroup == "__recent__" ? L("最近观看") : iptvSelectedGroup)
       detailShelf.configureSiblings(for: item, siblings: siblings, title: title)
     } else {
       detailShelf.reset()
@@ -421,22 +454,8 @@ extension AppModel {
           : try await NetEaseMusicService.search(query: cleanQuery, limit: 30)
         guard moduleGeneration == generation else { return }
         loading = false
-        online = tracks.map { track in
-          MediaItem(
-            id: "netease:\(track.id)",
-            title: track.title,
-            subtitle: track.formattedSubtitle,
-            overview: track.album,
-            poster: track.coverURL?.absoluteString,
-            source: "mtv.netease",
-            reference: track.id,
-            kind: .audio
-          )
-        }
-        rebuildFocus()
-        if !visibleItems.isEmpty && focus.row < mediaFocusOffset {
-          focus.select(row: mediaFocusOffset, column: 0)
-        }
+        neteaseTracksCache = tracks
+        applyNetEaseFilter()
       } catch {
         guard moduleGeneration == generation else { return }
         loading = false
@@ -446,13 +465,39 @@ extension AppModel {
     }
   }
 
+  func applyNetEaseFilter() {
+    let visible = neteaseFreeOnly ? neteaseTracksCache.filter { !$0.isVIP } : neteaseTracksCache
+    online = visible.map { track in
+      MediaItem(
+        id: "netease:\(track.id)",
+        title: track.title,
+        subtitle: track.formattedSubtitle,
+        overview: track.album,
+        poster: track.coverURL?.absoluteString,
+        source: "mtv.netease",
+        reference: track.id,
+        kind: .audio
+      )
+    }
+    rebuildFocus()
+    if !visibleItems.isEmpty && focus.row < mediaFocusOffset {
+      focus.select(row: mediaFocusOffset, column: 0)
+    }
+  }
+
+  func toggleNetEaseFreeOnly() {
+    neteaseFreeOnly.toggle()
+    applyNetEaseFilter()
+    showToast(neteaseFreeOnly ? L("已切换为仅显示可直听曲目") : L("已显示全部曲目"))
+  }
+
   func selectNetEaseChart(_ chart: NetEaseChart) {
     neteaseChart = chart
     search = ""
     loadNetEase()
   }
 
-  func playNetEaseTrack(_ item: MediaItem) {
+  func playNetEaseTrack(_ item: MediaItem, autoStepDirection: Int = 0, remainingAutoSkips: Int = 0) {
     guard let trackID = item.reference, NetEaseMusicCatalog.isValidTrackID(trackID) else {
       showToast(L("无效的网易云曲目编号"))
       return
@@ -474,26 +519,50 @@ extension AppModel {
         self.nativeMedia.onStep = { [weak self] delta in
           self?.stepNetEaseTrack(delta)
         }
+        let tracks = self.online.filter { $0.source == "mtv.netease" && $0.kind == .audio }
+        let posLabel: String
+        if let idx = tracks.firstIndex(where: { $0.id == item.id }) {
+          posLabel = "第 \(idx + 1) / \(tracks.count) 首"
+        } else {
+          posLabel = ""
+        }
         self.nativeMedia.openRemoteAudio(
           item,
           url: streamURL,
           headers: ["Referer": "https://music.163.com/"],
           artworkURL: artworkURL,
-          lyrics: lyrics
+          lyrics: lyrics,
+          queueLabel: posLabel
         )
       } catch {
         guard self.playbackRequestID == requestID else { return }
-        self.showToast(error.localizedDescription)
+        if autoStepDirection != 0 && remainingAutoSkips > 0 {
+          self.stepNetEaseTrack(autoStepDirection, fromItemID: item.id, remainingAutoSkips: remainingAutoSkips - 1)
+        } else {
+          self.showToast(error.localizedDescription)
+        }
       }
     }
   }
 
-  func stepNetEaseTrack(_ delta: Int) {
+  func stepNetEaseTrack(_ delta: Int, fromItemID: String? = nil, remainingAutoSkips: Int = 8) {
     let tracks = online.filter { $0.source == "mtv.netease" && $0.kind == .audio }
-    guard !tracks.isEmpty, let current = nativeMedia.item,
-          let idx = tracks.firstIndex(where: { $0.id == current.id }) else { return }
-    let nextIdx = (idx + delta + tracks.count) % tracks.count
-    playNetEaseTrack(tracks[nextIdx])
+    guard !tracks.isEmpty else { return }
+    let anchorID = fromItemID ?? nativeMedia.item?.id
+    guard let anchorID, let idx = tracks.firstIndex(where: { $0.id == anchorID }) else { return }
+    let step = delta >= 0 ? 1 : -1
+    var candidateIdx = (idx + step + tracks.count) % tracks.count
+    // Prefer non-VIP tracks when stepping/auto-advancing so continuous listening never stalls
+    for _ in 0..<tracks.count {
+      let cand = tracks[candidateIdx]
+      let isVIP = cand.subtitle.hasSuffix("· VIP") || cand.subtitle == "VIP"
+      if !isVIP || tracks.count == 1 {
+        playNetEaseTrack(cand, autoStepDirection: step, remainingAutoSkips: remainingAutoSkips)
+        return
+      }
+      candidateIdx = (candidateIdx + step + tracks.count) % tracks.count
+    }
+    playNetEaseTrack(tracks[(idx + step + tracks.count) % tracks.count])
   }
 
   // MARK: - Direct Native AVPlayer Stream Playback (IPTV & YouTube)

@@ -2226,7 +2226,16 @@ struct PlayerScreen: View {
         .padding(.horizontal, 6)
 
         VStack(spacing: 14) {
-          PlayerTimeline(model: model).id(model.playingItem?.id)
+          if model.isLiveBroadcastPlayback {
+            HStack(spacing: 8) {
+              Circle().fill(Color.red).frame(width: 8, height: 8)
+              Text(L("直播")).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+              Text(L("← → 快捷切台 · 频道按钮查看列表")).font(.system(size: 13)).foregroundStyle(.white.opacity(0.68))
+              Spacer()
+            }.padding(.horizontal, 6)
+          } else {
+            PlayerTimeline(model: model).id(model.playingItem?.id)
+          }
           HStack(spacing: 4) {
             ForEach(model.playerControlIndices.filter { [10, 0, 1, 2, 7].contains($0) }, id: \.self) { index in
               transportControl(index)
@@ -2377,7 +2386,7 @@ struct PlayerScreen: View {
   }
   private func utilityControl(_ index: Int) -> some View {
     let selected = !model.playerTimelineFocused && model.playerButton == index
-    let text = index == 8 ? String(format: "%g×", model.playbackRate) : index == 11 ? model.bilibiliActualQualityTitle : labels[index]
+    let text = index == 8 ? String(format: "%g×", model.playbackRate) : index == 11 ? model.bilibiliActualQualityTitle : (index == 12 && model.isLiveBroadcastPlayback ? L("频道") : labels[index])
     return Button {
       model.cancelPlayerScrub(); model.playerButton = index; model.playerCommand(index)
     } label: {

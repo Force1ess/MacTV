@@ -19,9 +19,9 @@ public struct YouTubeVideoEntry: Equatable, Identifiable, Sendable {
 
   public var formattedSubtitle: String {
     var parts: [String] = []
-    if !channel.isEmpty { parts.append(channel) }
     if let sec = durationSeconds, sec > 0 { parts.append(YouTubeCatalog.formatDuration(sec)) }
     if let views = viewCount, views > 0 { parts.append(YouTubeCatalog.formatViews(views)) }
+    if !channel.isEmpty { parts.append(channel) }
     return parts.joined(separator: " · ")
   }
 }
@@ -58,12 +58,12 @@ public enum YouTubeChannelFeed: String, CaseIterable, Sendable {
 
   public var searchQuery: String {
     switch self {
-    case .featured: "youtube trending 4k 2026"
-    case .hdr4k: "4K HDR 60fps OLED demo"
-    case .tech: "M4 M5 Mac Apple tech review 4K"
-    case .gaming: "Zelda GTA 6 gameplay 4K 60fps"
-    case .music: "live concert 4K official music video"
-    case .trailers: "official movie trailer 4K 2026"
+    case .featured: "4K HDR 纪录片 科技 电影 精选"
+    case .hdr4k: "4K HDR documentary Apple cinema 2026"
+    case .tech: "苹果 Mac 评测 4K review"
+    case .gaming: "塞尔达 GTA6 Switch 2 4K 实机"
+    case .music: "4K 演唱会 Live 现场"
+    case .trailers: "2026 电影预告 4K 官方"
     }
   }
 }

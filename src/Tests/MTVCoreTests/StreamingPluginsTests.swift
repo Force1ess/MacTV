@@ -31,13 +31,13 @@ struct StreamingPluginsTests {
     \u{FEFF}#EXTM3U
     #EXTINF:-1 group-title="🕘️更新时间",2026-08-27 14:06:22
     http://stream.example.com/meta.m3u8
-    #EXTINF:-1 tvg-id="CCTV1" tvg-name="CCTV-1" tvg-logo="https://example.com/cctv1.png" group-title="央视频道",CCTV-1
+    #EXTINF:-1 tvg-id="CCTV1" tvg-name="CCTV-1" tvg-logo="https://example.com/cctv1.png" group-title="📺央视频道",CCTV-1
     http://stream.example.com/cctv1-a.m3u8
-    #EXTINF:-1 group-title="央视频道",CCTV-1
+    #EXTINF:-1 group-title="📺央视频道",CCTV-1
     http://stream.example.com/cctv1-b.m3u8
-    #EXTINF:-1 group-title="央视频道",CCTV-1
+    #EXTINF:-1 group-title="📺央视频道",CCTV-1
     http://stream.example.com/cctv1-a.m3u8
-    #EXTINF:-1 group-title="卫视频道",湖南卫视
+    #EXTINF:-1 group-title="🛰️卫视频道",湖南卫视
     https://stream.example.com/hunan.m3u8
     #EXTINF:-1 group-title="非法",本地文件注入
     file:///etc/passwd

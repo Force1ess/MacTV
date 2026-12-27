@@ -130,6 +130,14 @@ enum MoonlightService {
     UserDefaults.standard.set(data, forKey: hostsKey)
   }
 
+  @discardableResult
+  static func removeHost(_ host: String) -> [MoonlightHostConfig] {
+    var list = loadHosts()
+    list.removeAll { $0.host.caseInsensitiveCompare(host) == .orderedSame }
+    saveHosts(list)
+    return list
+  }
+
   static func loadQualityPreset() -> MoonlightQualityPreset {
     guard !CommandLine.arguments.contains("--ui-smoke"),
           let raw = UserDefaults.standard.string(forKey: presetKey),
@@ -152,7 +160,7 @@ enum MoonlightService {
       return ([], L("无效的主机地址"))
     }
     do {
-      let res = try await SubprocessRunner.run(executable: bin, arguments: args, timeout: 10)
+      let res = try await SubprocessRunner.run(executable: bin, arguments: args, timeout: 4)
       let combined = String(decoding: res.stdout, as: UTF8.self) + "\n" + res.stderr
       let apps = MoonlightCatalog.parseAppList(String(decoding: res.stdout, as: UTF8.self))
       if !apps.isEmpty { return (apps, nil) }
@@ -174,6 +182,7 @@ enum MoonlightService {
 enum IPTVService {
   private static let customSourcesKey = "mtv.iptv.customSources"
   private static let selectedSourceKey = "mtv.iptv.selectedSource"
+  private static let recentTitlesKey = "mtv.iptv.recentTitles"
 
   static func allSources() -> [IPTVSourceConfig] {
     IPTVPlaylist.builtInSources + loadCustomSources()
@@ -201,6 +210,39 @@ enum IPTVService {
       UserDefaults.standard.set(data, forKey: customSourcesKey)
     }
     return config
+  }
+
+  @discardableResult
+  static func removeCustomSource(id: String) -> [IPTVSourceConfig] {
+    var list = loadCustomSources()
+    list.removeAll { $0.id == id }
+    if !CommandLine.arguments.contains("--ui-smoke"),
+       let data = try? JSONEncoder().encode(list) {
+      UserDefaults.standard.set(data, forKey: customSourcesKey)
+    }
+    return allSources()
+  }
+
+  static func loadRecentChannelTitles() -> [String] {
+    guard !CommandLine.arguments.contains("--ui-smoke"),
+          let list = UserDefaults.standard.stringArray(forKey: recentTitlesKey) else {
+      return []
+    }
+    return list
+  }
+
+  @discardableResult
+  static func recordRecentChannel(title: String) -> [String] {
+    let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return loadRecentChannelTitles() }
+    var list = loadRecentChannelTitles()
+    list.removeAll { $0.caseInsensitiveCompare(clean) == .orderedSame }
+    list.insert(clean, at: 0)
+    if list.count > 12 { list = Array(list.prefix(12)) }
+    if !CommandLine.arguments.contains("--ui-smoke") {
+      UserDefaults.standard.set(list, forKey: recentTitlesKey)
+    }
+    return list
   }
 
   static func selectedSourceID() -> String {
