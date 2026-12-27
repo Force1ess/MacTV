@@ -18,6 +18,6 @@
     "tint": "purple",
     "summary": "开源多机种复古游戏模拟器，支持 PSP / PS1 / GBA / SNES 等核心",
     "availability": "preview",
-    "showOnHome": true
+    "showOnHome": false
   }
 }

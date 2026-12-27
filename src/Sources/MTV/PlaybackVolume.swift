@@ -6,6 +6,7 @@ import os
 
 final class AVAudioBoostController: @unchecked Sendable {
   private let gainLock = OSAllocatedUnfairLock<Float>(initialState: 1.0)
+  private let attachedLock = OSAllocatedUnfairLock<Bool>(initialState: false)
   var gain: Float {
     get { gainLock.withLock { $0 } }
     set {
@@ -13,26 +14,44 @@ final class AVAudioBoostController: @unchecked Sendable {
       gainLock.withLock { $0 = clamped }
     }
   }
+  var hasAttachedTap: Bool {
+    get { attachedLock.withLock { $0 } }
+    set { attachedLock.withLock { $0 = newValue } }
+  }
 
-  func attach(to item: AVPlayerItem) {
-    Task { @MainActor [weak self, weak item] in
+  func reset() {
+    hasAttachedTap = false
+    gain = 1.0
+  }
+
+  func attach(to item: AVPlayerItem, player: AVPlayer? = nil) {
+    hasAttachedTap = false
+    Task { @MainActor [weak self, weak item, weak player] in
       guard let self, let item else { return }
       do {
         let tracks = try await item.asset.loadTracks(withMediaType: .audio)
         guard !tracks.isEmpty else { return }
         let mix = AVMutableAudioMix()
         var params: [AVMutableAudioMixInputParameters] = []
+        var anyTap = false
         for track in tracks {
           let input = AVMutableAudioMixInputParameters(track: track)
           if let tap = Self.makeTap(controller: self) {
             input.audioTapProcessor = tap
+            anyTap = true
           }
           params.append(input)
         }
+        guard anyTap else { return }
         mix.inputParameters = params
         item.audioMix = mix
+        self.hasAttachedTap = true
+        if let player, player.currentItem === item, self.gain > 1.001 {
+          player.volume = 1.0
+        }
       } catch {
-        // Streams that do not expose audio tracks for tap processing keep native volume.
+        // HLS and streams that do not expose audio tracks use native AVPlayer.volume (>1.0 on macOS).
+        self.hasAttachedTap = false
       }
     }
   }
@@ -98,8 +117,14 @@ extension AppModel {
   func togglePlaybackMute() { setPlaybackVolume(playbackVolume > 0 ? 0 : max(0.2, lastNonzeroVolume)) }
   func applyAVPlayerVolume(_ avPlayer: AVPlayer, gain: Float) {
     let clamped = PlaybackVolumeControl.clamped(gain)
-    avPlayer.volume = min(1.0, clamped)
     avAudioBoost.gain = clamped > 1.0 ? clamped : 1.0
+    if avAudioBoost.hasAttachedTap {
+      avPlayer.volume = min(1.0, clamped)
+    } else {
+      // On macOS, AVPlayer.volume supports > 1.0 natively (essential for HLS streams like Bilibili/Quark
+      // where MTAudioProcessingTap does not attach).
+      avPlayer.volume = clamped
+    }
   }
   func setPlaybackVolume(_ volume: Float) {
     guard volume.isFinite, (0...PlaybackVolumeControl.maxVolume).contains(volume), playbackPresented else { return }
@@ -162,7 +187,7 @@ struct PlaybackVolumePanel: View {
         VStack(spacing: 8) {
           GeometryReader { geo in
             let fraction = CGFloat(min(1, max(0, model.playbackVolume / PlaybackVolumeControl.maxVolume)))
-            let standardX = geo.size.width * 0.5
+            let standardX = geo.size.width * CGFloat(1.0 / PlaybackVolumeControl.maxVolume)
             ZStack(alignment: .leading) {
               Capsule().fill(.primary.opacity(0.16)).frame(height: 8)
               Capsule().fill(isBoosted ? Color.orange : Color.primary)
@@ -172,7 +197,7 @@ struct PlaybackVolumePanel: View {
             }
           }.frame(height: 14)
           HStack {
-            Text("0%"); Spacer(); Text("100%"); Spacer(); Text("200%")
+            Text("0%"); Spacer(); Text("100%"); Spacer(); Text("\(Int(PlaybackVolumeControl.maxVolume * 100))%")
           }.font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
         }.frame(width: 440)
         HStack(spacing: 16) {

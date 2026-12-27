@@ -322,7 +322,7 @@ import SwiftUI
     }
 
     // Ensure full navigation tabs (including Quark & Games) are visible for showcase consistency
-    model.navigationTabs = [.home, .library, .bilibili, .quark, .retroarch, .extensions, .settings]
+    model.navigationTabs = [.home, .library, .bilibili, .quark, .extensions, .settings]
 
     // 1. Home screenshot (zh-CN or en)
     model.stopPlayback()

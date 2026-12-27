@@ -711,11 +711,63 @@ struct LibraryScanObservation: Codable {
     guard gridRow >= 0, gridRow < rows.count, column >= 0, column < rows[gridRow].count else { return nil }
     return rows[gridRow][column]
   }
+  @Published var heroIndex: Int = 0
+  private var heroCarouselTask: Task<Void, Never>?
+  var heroItems: [MediaItem] {
+    if let doc = documentationHeroItem { return [doc] }
+    let candidates = libraryCatalog.root.filter { $0.kind != .extras }
+    guard !candidates.isEmpty else { return [] }
+    let withArtwork = candidates.filter { ($0.poster ?? $0.localMetadata?.seriesPoster) != nil }
+    let pool = withArtwork.isEmpty ? candidates : withArtwork
+    let ordered = pool.sorted { lhs, rhs in
+      let ld = lastWatchedAt(for: lhs) ?? lhs.addedAt ?? .distantPast
+      let rd = lastWatchedAt(for: rhs) ?? rhs.addedAt ?? .distantPast
+      if ld != rd { return ld > rd }
+      return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+    }
+    return Array(ordered.prefix(8))
+  }
   var selectedHero: MediaItem? {
     if section == .home, let item = mediaItem(atRow: focus.row, column: focus.column) {
       return item
     }
-    return documentationHeroItem ?? libraryCatalog.root.first
+    let items = heroItems
+    guard !items.isEmpty else { return documentationHeroItem ?? libraryCatalog.root.first }
+    return items[heroIndex % items.count]
+  }
+  func stepHero(_ delta: Int) {
+    let count = heroItems.count
+    guard count > 1 else { return }
+    heroIndex = (heroIndex + delta % count + count) % count
+    restartHeroCarouselTimer()
+  }
+  func selectHero(at index: Int) {
+    let count = heroItems.count
+    guard count > 0, (0..<count).contains(index) else { return }
+    heroIndex = index
+    restartHeroCarouselTimer()
+  }
+  func restartHeroCarouselTimer() {
+    heroCarouselTask?.cancel()
+    heroCarouselTask = nil
+    guard !CommandLine.arguments.contains("--ui-smoke"), !DocumentationPreview.isActive else { return }
+    heroCarouselTask = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(8)) } catch { return }
+        guard let self else { return }
+        let items = self.heroItems
+        guard self.section == .home,
+          !self.playbackPresented,
+          self.detail == nil,
+          !self.keyboardVisible,
+          !self.bluetooth.isPresented,
+          !self.wifi.isPresented,
+          self.focus.row < self.mediaFocusOffset,
+          items.count > 1
+        else { continue }
+        self.heroIndex = (self.heroIndex + 1) % items.count
+      }
+    }
   }
 
   init() {
@@ -946,6 +998,7 @@ struct LibraryScanObservation: Codable {
   }
   func start() {
     phoneCompanion.start(attachedTo: self)
+    restartHeroCarouselTimer()
     systemVolumeObserver = SystemVolumeObserver { [weak self] state in
       guard let self else { return }
       self.observedSystemVolume = state.volume; self.observedSystemMute = state.muted
@@ -1226,7 +1279,6 @@ struct LibraryScanObservation: Codable {
       guard pluginCatalogGeneration == attempt else { return }
       let hasBuiltInSteam = bundled.plugins.contains { $0.id == "mtv.steam" }
       plugins = (bundled.plugins + installed.plugins).filter { plugin in
-        if plugin.id == "community.gallery" { return false }
         if hasBuiltInSteam && plugin.id == "community.steam" { return false }
         return true
       }
@@ -1652,9 +1704,6 @@ struct LibraryScanObservation: Codable {
       case .quark:
         guard let plugin = plugins.first(where: { $0.id == "mtv.quark" && $0.isAvailable }) else { return }
         openModule(plugin)
-      case .retroarch:
-        guard let plugin = plugins.first(where: { $0.id == "mtv.retroarch" && $0.isAvailable }) else { return }
-        openModule(plugin)
       case .extensions: navigate(.extensions)
       case .settings: navigate(.settings)
       }
@@ -1662,6 +1711,9 @@ struct LibraryScanObservation: Codable {
     focus.select(row: 0, column: index)
   }
   private func moveMainFocus(dx: Int, dy: Int) {
+    if section == .home, focus.row == 1, dx != 0, dy == 0 {
+      stepHero(dx); return
+    }
     if section == .settings, focus.row > 0 {
       moveSettingsFocus(dx: dx, dy: dy); return
     }
@@ -4361,7 +4413,7 @@ struct LibraryScanObservation: Codable {
     avPlayer.isMuted = CommandLine.arguments.contains("--ui-smoke") && !AudioOutputHardware.audibleTest
     applyAVPlayerVolume(avPlayer, gain: effectivePlaybackVolume)
     if !CommandLine.arguments.contains("--ui-smoke") {
-      avAudioBoost.attach(to: avItem)
+      avAudioBoost.attach(to: avItem, player: avPlayer)
     }
     if CommandLine.arguments.contains("--ui-smoke") {
       avPlayer.volume = AudioOutputHardware.audibleTest ? 0.1 : 0
@@ -4706,6 +4758,7 @@ struct LibraryScanObservation: Codable {
     cancelPlayerScrub()
     automaticSubtitleTask?.cancel(); automaticSubtitleTask = nil
     documentationPlayerBackdrop = nil
+    avAudioBoost.reset()
     playbackVolumeVisible = false
     playbackSpeedVisible = false
     playerVolumeHUDVisible = false; playerVolumeHUDTask?.cancel(); playerVolumeHUDTask = nil

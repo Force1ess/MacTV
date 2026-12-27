@@ -484,61 +484,99 @@ struct LoginPanel: View {
   private var status: String {
     switch controller.state {
     case "chromeAuthorization": return L("允许导入登录")
-    case "chromeProfiles": return L("从Chrome导入")
-    case "stored", "authorized": return L("登录已保存")
+    case "chromeProfiles": return L("从 Chrome 导入")
+    case "stored", "authorized": return L("已登录")
     case "loading": return L("正在准备")
     case "failed": return L("需要重试")
-    case "importing": return L("等待Chrome导入")
+    case "importing": return L("等待 Chrome 导入")
     default: return L("扫码登录")
     }
   }
+  private var isSignedIn: Bool { controller.state == "stored" || controller.state == "authorized" }
+  private var showsQRBlock: Bool { controller.qrImage != nil || controller.state == "loading" }
+
   var body: some View {
-    TVDialog(title: L("登录\(controller.plugin?.title ?? L("应用"))"), symbol: "person.crop.circle", brand: controller.plugin?.id) {
-      HStack(alignment: .top, spacing: 36) {
-        VStack(spacing: 16) {
-          ZStack {
-            if controller.state == "chromeProfiles" || controller.state == "importing" || controller.state == "chromeAuthorization" {
-              RoundedRectangle(cornerRadius: 24).fill(.primary.opacity(0.05))
-              Image(systemName: "globe").font(.system(size: 70, weight: .ultraLight)).foregroundStyle(.secondary)
-            } else {
-              RoundedRectangle(cornerRadius: 24).fill(.white)
-              if let image = controller.qrImage {
-                Image(nsImage: image).interpolation(.none).resizable().scaledToFit().padding(20)
-              } else if controller.state == "loading" { ProgressView().tint(.black).scaleEffect(1.5) }
-              else {
-                Image(systemName: controller.state == "authorized" || controller.state == "stored" ? "checkmark.shield" : "qrcode")
-                  .font(.system(size: 74, weight: .light)).foregroundStyle(.black.opacity(0.65))
-              }
-            }
-          }.frame(width: 240, height: 240)
-          Text(status).font(.system(size: 18, weight: .medium))
-          if let host = controller.authorizationHost { Text(host).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
-        }.frame(width: 250)
-        VStack(alignment: .leading, spacing: 20) {
-          if !["stored", "authorized"].contains(controller.state), !controller.displayedMessage.isEmpty {
-            Text(controller.displayedMessage).font(.system(size: 18)).lineSpacing(4)
-              .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+    ZStack {
+      TVPopupBackdrop()
+      VStack(alignment: .leading, spacing: 20) {
+        HStack(spacing: 16) {
+          if let id = controller.plugin?.id, let icon = BrandIcon.image(id) {
+            Image(nsImage: icon).resizable().scaledToFit()
+              .frame(width: 48, height: 48)
+              .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+          } else {
+            Image(systemName: "person.crop.circle").font(.system(size: 32)).frame(width: 48, height: 48)
           }
-          ScrollViewReader { scroll in
-            ScrollView {
-              VStack(spacing: 8) {
-                ForEach(Array(controller.buttons.enumerated()), id: \.offset) { index, title in
-                  TVButton(selected: controller.selectedButton == index,
-                    action: { controller.selectedButton = index; controller.activate() },
-                    hover: { controller.selectedButton = index }) {
-                    HStack {
-                      Text(controller.displayedButtonTitle(title, at: index)).font(.system(size: 20, weight: .medium)); Spacer()
-                      Image(systemName: title == "完成" ? "checkmark" : (title == "关闭" ? "xmark" : "chevron.right"))
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                    }.padding(.horizontal, 18).frame(height: 52)
-                  }.id(index)
-                }
-              }.padding(12)
-            }.scrollIndicators(.hidden)
-              .onChange(of: controller.selectedButton) { _, index in scroll.scrollTo(index, anchor: .center) }
-          }.frame(maxHeight: .infinity)
-        }.frame(maxWidth: .infinity)
-      }.frame(height: 360)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(controller.plugin?.title ?? L("账号登录"))
+              .font(.system(size: 28, weight: .bold))
+            if let host = controller.authorizationHost {
+              Text(host).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+            }
+          }
+          Spacer()
+          Text(status)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(isSignedIn ? Color.green : Color.secondary)
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .background((isSignedIn ? Color.green : Color.primary).opacity(0.14), in: Capsule())
+        }
+
+        if showsQRBlock {
+          HStack {
+            Spacer()
+            ZStack {
+              RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.white)
+              if let image = controller.qrImage {
+                Image(nsImage: image).interpolation(.none).resizable().scaledToFit().padding(18)
+              } else {
+                ProgressView().tint(.black).scaleEffect(1.4)
+              }
+            }.frame(width: 220, height: 220)
+            Spacer()
+          }
+          .padding(.vertical, 4)
+        }
+
+        if !isSignedIn, !controller.displayedMessage.isEmpty {
+          Text(controller.displayedMessage)
+            .font(.system(size: 16))
+            .foregroundStyle(.secondary)
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+        ScrollViewReader { scroll in
+          ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 10) {
+              ForEach(Array(controller.buttons.enumerated()), id: \.offset) { index, title in
+                TVButton(selected: controller.selectedButton == index,
+                  action: { controller.selectedButton = index; controller.activate() },
+                  hover: { controller.selectedButton = index }) {
+                  HStack {
+                    Text(controller.displayedButtonTitle(title, at: index))
+                      .font(.system(size: 19, weight: .medium))
+                    Spacer()
+                    Image(systemName: title == "完成" ? "checkmark" : (title == "关闭" ? "arrow.uturn.backward" : "chevron.right"))
+                      .font(.system(size: 13, weight: .semibold))
+                      .foregroundStyle(.secondary)
+                  }
+                  .padding(.horizontal, 20).frame(height: 56)
+                  .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                }.id(index)
+              }
+            }.padding(.vertical, 2)
+          }
+          .frame(maxHeight: showsQRBlock ? 190 : 320)
+          .onChange(of: controller.selectedButton) { _, index in
+            scroll.scrollTo(index, anchor: .center)
+          }
+        }
+      }
+      .padding(32)
+      .frame(width: 580)
+      .tvPopupSurface(radius: 28)
     }
   }
 }

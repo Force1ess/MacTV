@@ -1,7 +1,7 @@
 import Foundation
 
 public enum PlaybackVolumeControl {
-  public static let maxVolume: Float = 2.0
+  public static let maxVolume: Float = 3.0
   public static let standardVolume: Float = 1.0
   public static let step: Float = 0.1
   public static let preferenceKey = "mtv.audio.volume"

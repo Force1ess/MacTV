@@ -77,6 +77,104 @@ private let accent = Color.primary.opacity(0.86)
   }
 }
 
+/// Aspect-aware home hero backdrop:
+/// - Widescreen backdrops (16:9 fanart/backdrop) fill edge-to-edge without distortion.
+/// - Portrait posters (2:3 movie/series covers) render as a rich blurred ambient background
+///   paired with a crisp, un-cropped 2:3 showcase poster on the right.
+@MainActor struct HomeHeroBackdrop: View {
+  let item: MediaItem
+  @ObservedObject private var refresh = ArtworkRefresh.shared
+  @State private var loadedImage: NSImage?
+
+  private var candidateURLs: [URL] {
+    var urls: [URL] = []
+    var seen = Set<URL>()
+    func add(_ url: URL?) {
+      guard let url, seen.insert(url).inserted else { return }
+      urls.append(url)
+    }
+    let posterRaw = item.poster ?? item.localMetadata?.seriesPoster
+    if let posterRaw, let posterURL = URL(string: posterRaw) {
+      if posterURL.isFileURL {
+        for backdrop in LocalArtworkCandidates.backdrops(in: posterURL.deletingLastPathComponent()) {
+          add(backdrop)
+        }
+      }
+      add(posterURL)
+    }
+    if let fileRaw = item.url, let fileURL = URL(string: fileRaw), fileURL.isFileURL {
+      for backdrop in LocalArtworkCandidates.backdrops(in: fileURL.deletingLastPathComponent()) {
+        add(backdrop)
+      }
+    }
+    return urls
+  }
+
+  private var isLandscape: Bool {
+    guard let img = loadedImage, img.size.height > 0 else { return true }
+    return (img.size.width / img.size.height) >= 1.2
+  }
+
+  var body: some View {
+    GeometryReader { proxy in
+      ZStack {
+        Color(white: 0.08)
+        if let img = loadedImage {
+          if isLandscape {
+            Image(nsImage: img)
+              .resizable()
+              .scaledToFill()
+              .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+              .clipped()
+          } else {
+            // Portrait poster: rich ambient wash + crisp un-cropped 2:3 showcase poster on the right.
+            Image(nsImage: img)
+              .resizable()
+              .scaledToFill()
+              .frame(width: proxy.size.width, height: proxy.size.height)
+              .blur(radius: 44)
+              .scaleEffect(1.16)
+              .opacity(0.62)
+              .clipped()
+            HStack {
+              Spacer()
+              let posterHeight = max(220, min(330, proxy.size.height - 64))
+              let posterWidth = posterHeight * 2.0 / 3.0
+              Image(nsImage: img)
+                .resizable()
+                .scaledToFill()
+                .frame(width: posterWidth, height: posterHeight)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                  RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(.white.opacity(0.24), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.62), radius: 28, y: 12)
+                .padding(.trailing, 72)
+                .padding(.top, 10)
+            }
+          }
+        }
+      }
+      .frame(width: proxy.size.width, height: proxy.size.height)
+      .clipped()
+    }
+    .task(id: item.id + "|" + (item.poster ?? "")) {
+      loadedImage = nil
+      for url in candidateURLs {
+        let access = refresh.access(for: url)
+        guard access != .denied else { return }
+        let rev = refresh.version(for: url)
+        if let image = await ArtworkCache.shared.image(for: url, revision: rev, access: access) {
+          guard !Task.isCancelled else { return }
+          loadedImage = image
+          return
+        }
+      }
+    }
+  }
+}
+
 struct FolderSilhouetteShape: InsettableShape {
   var insetAmount: CGFloat = 0
 
@@ -547,51 +645,105 @@ struct RootView: View {
   }
   var hero: some View {
     let ink = Color.black
+    let current = model.selectedHero
+    let carouselItems = model.heroItems
+    let activeDot = carouselItems.firstIndex(where: { $0.id == current?.id }) ?? (carouselItems.isEmpty ? 0 : model.heroIndex % carouselItems.count)
     return ZStack(alignment: .leading) {
-      if let poster = model.selectedHero?.poster, let url = URL(string: poster) {
-        Artwork(
-          address: url.isFileURL
-            ? url.deletingLastPathComponent().appendingPathComponent("fanart.jpg")
-              .absoluteString : poster)
+      if let current {
+        HomeHeroBackdrop(item: current)
+          .id(current.id)
+          .transition(.opacity)
+      } else {
+        Color(white: 0.08)
       }
       LinearGradient(
         stops: [
-          .init(color: .black.opacity(0.72), location: 0),
-          .init(color: .black.opacity(0.2), location: 0.5), .init(color: .clear, location: 1),
+          .init(color: .black.opacity(0.76), location: 0),
+          .init(color: .black.opacity(0.28), location: 0.52),
+          .init(color: .clear, location: 1),
         ], startPoint: .leading, endPoint: .trailing)
       LinearGradient(
         stops: [
-          .init(color: .black.opacity(0.38), location: 0), .init(color: .clear, location: 0.35),
-          .init(color: ink.opacity(0.15), location: 0.65), .init(color: ink, location: 1),
+          .init(color: .black.opacity(0.32), location: 0),
+          .init(color: .clear, location: 0.35),
+          .init(color: ink.opacity(0.22), location: 0.68),
+          .init(color: ink, location: 1),
         ], startPoint: .top, endPoint: .bottom)
-      VStack(alignment: .leading, spacing: 20) {
+      VStack(alignment: .leading, spacing: 18) {
         Spacer(minLength: 0)
-        Text(model.selectedHero?.title ?? L("MacTV"))
-          .font(.system(size: 54, weight: .bold)).tracking(-1.8).lineSpacing(2).lineLimit(2)
-          .shadow(color: .black.opacity(0.35), radius: 15, y: 4)
-        Text(model.selectedHero?.overview ?? L("添加本地文件夹或 NAS 开始观影"))
-          .font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.78))
-          .lineSpacing(4).lineLimit(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 560, alignment: .leading)
-        HStack(spacing: 12) {
+        if let subtitle = current?.subtitle, !subtitle.isEmpty {
+          Text(subtitle)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.76))
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(.white.opacity(0.14), in: Capsule())
+        }
+        Text(current?.title ?? L("MacTV"))
+          .font(.system(size: 50, weight: .bold)).tracking(-1.5).lineSpacing(2).lineLimit(2)
+          .shadow(color: .black.opacity(0.45), radius: 16, y: 4)
+        Text(current?.overview.isEmpty == false ? (current?.overview ?? "") : L("添加本地文件夹或 NAS 开始观影"))
+          .font(.system(size: 16, weight: .medium)).foregroundStyle(.white.opacity(0.82))
+          .lineSpacing(4).lineLimit(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 580, alignment: .leading)
+        HStack(spacing: 14) {
           Button {
-            if let item = model.selectedHero { model.activateCard(item) }
+            if let item = current { model.activateCard(item) }
             else if model.needsSMBReconnect { model.reconnectSMB() }
             else { model.presentSourceSetup() }
           } label: {
             Label(
-              LT(model.selectedHero == nil ? (model.needsSMBReconnect ? "连接 NAS" : "添加来源") : (model.selectedHero?.isLibraryCollection == true ? "浏览剧集" : "播放")),
+              LT(current == nil ? (model.needsSMBReconnect ? "连接 NAS" : "添加来源") : (current?.isLibraryCollection == true ? "浏览剧集" : "播放")),
               systemImage: "play.fill"
             ).font(.system(size: 17, weight: .semibold))
-              .foregroundStyle(.black).padding(.horizontal, 28).padding(.vertical, 15).background(
+              .foregroundStyle(.black).padding(.horizontal, 28).padding(.vertical, 14).background(
                 .white, in: Capsule())
           }.buttonStyle(.plain).focusable(false)
             .scaleEffect(model.focus.row == 1 && !reduceMotion ? 1.05 : 1)
-            .shadow(color: .white.opacity(model.focus.row == 1 ? 0.22 : 0), radius: 16)
+            .shadow(color: .white.opacity(model.focus.row == 1 ? 0.28 : 0), radius: 18)
             .tvPointerFocus { model.focus.select(row: 1, column: 0) }
+          if carouselItems.count > 1, model.focus.row == 1 {
+            Text(L("← / → 切换海报"))
+              .font(.system(size: 13, weight: .medium))
+              .foregroundStyle(.white.opacity(0.58))
+          }
         }.padding(.top, 2)
-      }.padding(.leading, 64).padding(.bottom, 28).frame(
-        maxWidth: 800, maxHeight: .infinity, alignment: .bottomLeading)
-    }.clipped().id("row-1")
+      }.padding(.leading, 64).padding(.bottom, 34).frame(
+        maxWidth: 740, maxHeight: .infinity, alignment: .bottomLeading)
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: current?.id)
+
+      if carouselItems.count > 1 {
+        HStack(spacing: 8) {
+          Button { model.stepHero(-1) } label: {
+            Image(systemName: "chevron.left")
+              .font(.system(size: 12, weight: .bold))
+              .foregroundStyle(.white.opacity(0.7))
+              .frame(width: 26, height: 26)
+              .background(.white.opacity(0.12), in: Circle())
+          }.buttonStyle(.plain).focusable(false)
+          ForEach(Array(carouselItems.enumerated()), id: \.element.id) { idx, _ in
+            let active = idx == activeDot
+            Button { model.selectHero(at: idx) } label: {
+              Capsule()
+                .fill(Color.white.opacity(active ? 0.95 : 0.34))
+                .frame(width: active ? 24 : 7, height: 6)
+                .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: activeDot)
+            }.buttonStyle(.plain).focusable(false)
+          }
+          Button { model.stepHero(1) } label: {
+            Image(systemName: "chevron.right")
+              .font(.system(size: 12, weight: .bold))
+              .foregroundStyle(.white.opacity(0.7))
+              .frame(width: 26, height: 26)
+              .background(.white.opacity(0.12), in: Circle())
+          }.buttonStyle(.plain).focusable(false)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(.black.opacity(0.32), in: Capsule())
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .padding(.bottom, 14)
+      }
+    }
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.55), value: current?.id)
+    .clipped().id("row-1")
   }
   var appRow: some View {
     VStack(alignment: .leading, spacing: 18) {

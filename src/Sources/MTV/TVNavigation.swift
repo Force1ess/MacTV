@@ -2,16 +2,15 @@ import MTVCore
 import SwiftUI
 
 enum TVNavigationTab: String, CaseIterable {
-  case home, library, bilibili, quark, retroarch, extensions, settings
-  static let defaults: [Self] = [.home, .library, .bilibili, .extensions, .settings]
-  static let customizable: [Self] = [.library, .bilibili, .quark, .retroarch, .extensions]
+  case home, library, bilibili, quark, extensions, settings
+  static let defaults: [Self] = [.home, .library, .bilibili, .quark, .extensions, .settings]
+  static let customizable: [Self] = [.library, .bilibili, .quark, .extensions]
   var title: String {
     switch self {
     case .home: L("首页")
     case .library: L("影片")
     case .bilibili: L("哔哩哔哩")
     case .quark: L("夸克网盘")
-    case .retroarch: "RetroArch"
     case .extensions: L("应用")
     case .settings: L("设置")
     }
@@ -32,7 +31,6 @@ extension AppModel {
   var visibleNavigationTabs: [TVNavigationTab] {
     navigationTabs.filter { tab in
       if tab == .quark { return plugins.contains { $0.id == "mtv.quark" && $0.isAvailable } }
-      if tab == .retroarch { return plugins.contains { $0.id == "mtv.retroarch" && $0.isAvailable } }
       return true
     }
   }
@@ -42,7 +40,7 @@ extension AppModel {
     case .library: .library
     case .settings: .settings
     case .extensions: .extensions
-    case .bilibili: activePlugin?.id == "mtv.bilibili" ? .bilibili : activePlugin?.id == "mtv.quark" ? .quark : activePlugin?.id == "mtv.retroarch" ? .retroarch : .extensions
+    case .bilibili: activePlugin?.id == "mtv.bilibili" ? .bilibili : activePlugin?.id == "mtv.quark" ? .quark : .extensions
     }
   }
   var navigationTabIndex: Int {
