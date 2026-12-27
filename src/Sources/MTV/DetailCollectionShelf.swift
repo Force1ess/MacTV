@@ -503,15 +503,25 @@ struct PlayerEpisodesPanel: View {
     self.shelf = model.detailShelf
   }
 
-  private func episodeBadge(_ item: MediaItem, index: Int) -> String {
+  private func primaryLine(_ item: MediaItem, index: Int) -> String {
     if let ep = item.localMetadata?.episode {
-      let season = item.localMetadata?.season ?? 1
-      return String(format: "S%02dE%02d", season, ep)
+      return "第 \(ep) 集"
     }
     if shelf.groups.indices.contains(shelf.selectedGroupIndex), shelf.groups[shelf.selectedGroupIndex].title == "分 P" {
       return "P\(index + 1)"
     }
-    return String(format: "%02d", index + 1)
+    if item.source == "mtv.bilibili" {
+      return item.subtitle.isEmpty ? "第 \(index + 1) 条" : String(format: "%02d · %@", index + 1, item.subtitle)
+    }
+    return "第 \(index + 1) 集"
+  }
+
+  private func secondaryFilename(_ item: MediaItem) -> String {
+    if item.source == "local", let raw = item.url, let url = URL(string: raw) {
+      let name = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
+      if !name.isEmpty { return name }
+    }
+    return item.title
   }
 
   private func isCurrent(_ item: MediaItem) -> Bool {
@@ -590,33 +600,26 @@ struct PlayerEpisodesPanel: View {
                   model.selectInPlayerEpisode(ep)
                 } label: {
                   VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 10) {
-                      Text(episodeBadge(ep, index: idx))
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
-                        .foregroundStyle(selected ? .black : (playing ? .cyan : .white.opacity(0.75)))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(
-                          selected ? Color.white : Color.white.opacity(playing ? 0.18 : 0.09),
-                          in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        )
-                      VStack(alignment: .leading, spacing: 2) {
-                        Text(ep.title)
-                          .font(.system(size: 15, weight: selected || playing ? .semibold : .medium))
-                          .foregroundStyle(.white)
+                    VStack(alignment: .leading, spacing: 5) {
+                      HStack(spacing: 8) {
+                        Text(primaryLine(ep, index: idx))
+                          .font(.system(size: 16, weight: selected || playing ? .bold : .semibold))
+                          .foregroundStyle(playing ? .cyan : .white)
                           .lineLimit(1)
-                        if !ep.subtitle.isEmpty && ep.subtitle != episodeBadge(ep, index: idx) {
-                          Text(ep.subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.58))
-                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if playing {
+                          Image(systemName: "waveform")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.cyan)
                         }
                       }
-                      Spacer(minLength: 4)
-                      if playing {
-                        Image(systemName: "waveform")
-                          .font(.system(size: 13, weight: .bold))
-                          .foregroundStyle(.cyan)
-                      }
+                      MarqueeText(
+                        text: secondaryFilename(ep),
+                        font: .system(size: 13, weight: .regular),
+                        active: selected
+                      )
+                      .foregroundStyle(.white.opacity(selected ? 0.85 : 0.58))
+                      .frame(height: 18)
                     }
                     if let ratio = progressRatio(ep) {
                       GeometryReader { bar in
