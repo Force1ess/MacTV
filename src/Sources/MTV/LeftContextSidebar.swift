@@ -56,10 +56,19 @@ extension AppModel {
     plugins.filter { $0.id != "mtv.bilibili" && $0.id != "mtv.quark" }
   }
 
+  var appPluginRows: [[PluginRecord?]] {
+    let entries: [PluginRecord?] = appPlugins.map { Optional($0) } + [nil]
+    return stride(from: 0, to: entries.count, by: 6).map {
+      Array(entries[$0..<min($0 + 6, entries.count)])
+    }
+  }
+
+  var installedAppFocusOffset: Int { 1 + appPluginRows.count }
+
   var hasContextSidebar: Bool {
     if section == .library { return true }
     if section == .bilibili, let id = activePlugin?.id {
-      return id == "mtv.bilibili" || id == "mtv.quark" || id == "mtv.retroarch"
+      return ["mtv.bilibili", "mtv.quark", "mtv.retroarch", "mtv.moonlight", "mtv.iptv", "mtv.youtube", "mtv.netease"].contains(id)
     }
     return false
   }
@@ -69,6 +78,10 @@ extension AppModel {
     if activePlugin?.id == "mtv.bilibili" { return L("哔哩哔哩") }
     if activePlugin?.id == "mtv.quark" { return L("夸克网盘") }
     if activePlugin?.id == "mtv.retroarch" { return "RetroArch" }
+    if activePlugin?.id == "mtv.moonlight" { return L("Moonlight 串流") }
+    if activePlugin?.id == "mtv.iptv" { return L("电视直播") }
+    if activePlugin?.id == "mtv.youtube" { return "YouTube" }
+    if activePlugin?.id == "mtv.netease" { return L("网易云音乐") }
     return moduleTitle
   }
 
@@ -91,6 +104,22 @@ extension AppModel {
     if activePlugin?.id == "mtv.retroarch" {
       if !search.isEmpty { return L("搜索：") + search }
       return retroArchSelectedSystem.isEmpty ? L("全部主机") : retroArchSelectedSystem
+    }
+    if activePlugin?.id == "mtv.moonlight" {
+      let hostLabel = moonlightSelectedHost.isEmpty ? L("未选择主机") : moonlightSelectedHost
+      return "\(hostLabel) · \(moonlightQuality.title)"
+    }
+    if activePlugin?.id == "mtv.iptv" {
+      if !search.isEmpty { return L("搜索：") + search }
+      return iptvSelectedGroup.isEmpty ? L("全部频道") : iptvSelectedGroup
+    }
+    if activePlugin?.id == "mtv.youtube" {
+      if !search.isEmpty { return L("搜索：") + search }
+      return youtubeFeed.title
+    }
+    if activePlugin?.id == "mtv.netease" {
+      if !search.isEmpty { return L("搜索：") + search }
+      return neteaseChart.title
     }
     return moduleTitle
   }
@@ -119,6 +148,18 @@ extension AppModel {
     }
     if activePlugin?.id == "mtv.retroarch" {
       return retroArchSidebarSections
+    }
+    if activePlugin?.id == "mtv.moonlight" {
+      return moonlightSidebarSections
+    }
+    if activePlugin?.id == "mtv.iptv" {
+      return iptvSidebarSections
+    }
+    if activePlugin?.id == "mtv.youtube" {
+      return youtubeSidebarSections
+    }
+    if activePlugin?.id == "mtv.netease" {
+      return neteaseSidebarSections
     }
     return []
   }
@@ -599,6 +640,320 @@ extension AppModel {
     return [
       ContextSidebarSection(id: "ra.s.sys", title: L("游戏主机"), items: sysItems),
       ContextSidebarSection(id: "ra.s.actions", title: L("操作"), items: actionItems),
+    ]
+  }
+
+  private var moonlightSidebarSections: [ContextSidebarSection] {
+    var hostItems: [ContextSidebarItem] = moonlightHosts.map { host in
+      ContextSidebarItem(
+        id: "ml.host.\(host.id)",
+        title: host.name,
+        subtitle: host.name == host.host ? nil : host.host,
+        symbol: "desktopcomputer",
+        isActive: moonlightSelectedHost.caseInsensitiveCompare(host.host) == .orderedSame,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.selectMoonlightHost(host.host)
+      }
+    }
+    hostItems.append(
+      ContextSidebarItem(
+        id: "ml.addHost",
+        title: L("添加串流主机 IP"),
+        subtitle: nil,
+        symbol: "plus.circle",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.presentMoonlightHostInput()
+      }
+    )
+
+    let qualityItems: [ContextSidebarItem] = MoonlightQualityPreset.allCases.map { preset in
+      ContextSidebarItem(
+        id: "ml.q.\(preset.rawValue)",
+        title: preset.title,
+        subtitle: nil,
+        symbol: "sparkles.tv",
+        isActive: moonlightQuality == preset,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.setMoonlightQuality(preset)
+      }
+    }
+
+    let actionItems: [ContextSidebarItem] = [
+      ContextSidebarItem(
+        id: "ml.refresh",
+        title: L("刷新游戏列表"),
+        subtitle: nil,
+        symbol: "arrow.clockwise",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.loadMoonlight()
+      },
+      ContextSidebarItem(
+        id: "ml.openApp",
+        title: L("打开 Moonlight 客户端"),
+        subtitle: L("配对新主机 / 高级设置"),
+        symbol: "arrow.up.forward.app",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.openMoonlightClient()
+      },
+    ]
+
+    return [
+      ContextSidebarSection(id: "ml.s.hosts", title: L("串流主机"), items: hostItems),
+      ContextSidebarSection(id: "ml.s.quality", title: L("画质与帧率"), items: qualityItems),
+      ContextSidebarSection(id: "ml.s.actions", title: L("操作"), items: actionItems),
+    ]
+  }
+
+  private var iptvSidebarSections: [ContextSidebarSection] {
+    var toolItems: [ContextSidebarItem] = [
+      ContextSidebarItem(
+        id: "iptv.search",
+        title: L("搜索频道"),
+        subtitle: search.isEmpty ? nil : search,
+        symbol: "magnifyingglass",
+        isActive: !search.isEmpty,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.showKeyboard()
+      }
+    ]
+    if !search.isEmpty {
+      toolItems.append(
+        ContextSidebarItem(
+          id: "iptv.clearSearch",
+          title: L("清除搜索"),
+          subtitle: nil,
+          symbol: "xmark.circle",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.search = ""
+          self.applyIPTVFilter(query: "")
+        }
+      )
+    }
+
+    let allGroups = [""] + IPTVPlaylist.groups(in: iptvChannels).prefix(18)
+    let groupItems: [ContextSidebarItem] = allGroups.map { grp in
+      ContextSidebarItem(
+        id: "iptv.grp.\(grp)",
+        title: grp.isEmpty ? L("全部频道") : grp,
+        subtitle: nil,
+        symbol: grp.isEmpty ? "tv" : "rectangle.stack",
+        isActive: iptvSelectedGroup == grp,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.selectIPTVGroup(grp)
+      }
+    }
+
+    var sourceItems: [ContextSidebarItem] = iptvSources.map { src in
+      ContextSidebarItem(
+        id: "iptv.src.\(src.id)",
+        title: src.name,
+        subtitle: nil,
+        symbol: "antenna.radiowaves.left.and.right",
+        isActive: iptvSelectedSourceID == src.id,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.selectIPTVSource(src.id)
+      }
+    }
+    sourceItems.append(
+      ContextSidebarItem(
+        id: "iptv.addSource",
+        title: L("添加自定义 M3U 源"),
+        subtitle: nil,
+        symbol: "plus.circle",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.presentIPTVSourceInput()
+      }
+    )
+    sourceItems.append(
+      ContextSidebarItem(
+        id: "iptv.refresh",
+        title: L("刷新频道列表"),
+        subtitle: nil,
+        symbol: "arrow.clockwise",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.loadIPTV(query: self.search, forceRefresh: true)
+      }
+    )
+
+    return [
+      ContextSidebarSection(id: "iptv.s.tools", title: L("搜索"), items: toolItems),
+      ContextSidebarSection(id: "iptv.s.groups", title: L("频道分组"), items: groupItems),
+      ContextSidebarSection(id: "iptv.s.sources", title: L("直播源"), items: sourceItems),
+    ]
+  }
+
+  private var youtubeSidebarSections: [ContextSidebarSection] {
+    let feedItems: [ContextSidebarItem] = YouTubeChannelFeed.allCases.map { feed in
+      ContextSidebarItem(
+        id: "yt.feed.\(feed.rawValue)",
+        title: feed.title,
+        subtitle: nil,
+        symbol: feed.symbol,
+        isActive: search.isEmpty && youtubeFeed == feed,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.selectYouTubeFeed(feed)
+      }
+    }
+
+    var toolItems: [ContextSidebarItem] = [
+      ContextSidebarItem(
+        id: "yt.search",
+        title: L("搜索 YouTube"),
+        subtitle: search.isEmpty ? nil : search,
+        symbol: "magnifyingglass",
+        isActive: !search.isEmpty,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.showKeyboard()
+      }
+    ]
+    if !search.isEmpty {
+      toolItems.append(
+        ContextSidebarItem(
+          id: "yt.clearSearch",
+          title: L("清除搜索"),
+          subtitle: nil,
+          symbol: "xmark.circle",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.search = ""
+          self.loadYouTube()
+        }
+      )
+    }
+    toolItems.append(
+      ContextSidebarItem(
+        id: "yt.refresh",
+        title: L("刷新列表"),
+        subtitle: nil,
+        symbol: "arrow.clockwise",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.loadYouTube(query: self.search)
+      }
+    )
+
+    return [
+      ContextSidebarSection(id: "yt.s.feeds", title: L("频道精选"), items: feedItems),
+      ContextSidebarSection(id: "yt.s.tools", title: L("工具"), items: toolItems),
+    ]
+  }
+
+  private var neteaseSidebarSections: [ContextSidebarSection] {
+    let chartItems: [ContextSidebarItem] = NetEaseChart.allCases.map { chart in
+      ContextSidebarItem(
+        id: "ne.chart.\(chart.rawValue)",
+        title: chart.title,
+        subtitle: nil,
+        symbol: chart.symbol,
+        isActive: search.isEmpty && neteaseChart == chart,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.selectNetEaseChart(chart)
+      }
+    }
+
+    var toolItems: [ContextSidebarItem] = [
+      ContextSidebarItem(
+        id: "ne.search",
+        title: L("搜索歌曲 / 歌手"),
+        subtitle: search.isEmpty ? nil : search,
+        symbol: "magnifyingglass",
+        isActive: !search.isEmpty,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.showKeyboard()
+      }
+    ]
+    if !search.isEmpty {
+      toolItems.append(
+        ContextSidebarItem(
+          id: "ne.clearSearch",
+          title: L("清除搜索"),
+          subtitle: nil,
+          symbol: "xmark.circle",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.search = ""
+          self.loadNetEase()
+        }
+      )
+    }
+    toolItems.append(
+      ContextSidebarItem(
+        id: "ne.refresh",
+        title: L("刷新榜单"),
+        subtitle: nil,
+        symbol: "arrow.clockwise",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.loadNetEase(query: self.search)
+      }
+    )
+
+    return [
+      ContextSidebarSection(id: "ne.s.charts", title: L("网易云榜单"), items: chartItems),
+      ContextSidebarSection(id: "ne.s.tools", title: L("搜索与刷新"), items: toolItems),
     ]
   }
 

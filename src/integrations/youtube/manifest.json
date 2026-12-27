@@ -1,0 +1,23 @@
+{
+  "id": "mtv.youtube",
+  "name": "YouTube",
+  "localizedNames": {
+    "en": "YouTube",
+    "zh-Hans": "YouTube"
+  },
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "plugin.js",
+  "domains": [],
+  "capabilities": [
+    "browse",
+    "search"
+  ],
+  "presentation": {
+    "symbol": "play.rectangle.fill",
+    "tint": "pink",
+    "summary": "浏览与搜索 YouTube 高清视频，支持系统代理与遥控器大屏播放",
+    "availability": "preview",
+    "showOnHome": false
+  }
+}

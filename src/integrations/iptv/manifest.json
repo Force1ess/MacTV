@@ -1,0 +1,23 @@
+{
+  "id": "mtv.iptv",
+  "name": "Live TV",
+  "localizedNames": {
+    "en": "Live TV",
+    "zh-Hans": "电视直播"
+  },
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "plugin.js",
+  "domains": [],
+  "capabilities": [
+    "browse",
+    "search"
+  ],
+  "presentation": {
+    "symbol": "tv.fill",
+    "tint": "blue",
+    "summary": "IPTV M3U 电视直播，支持央视/卫视/自定义源与播放器内右侧选台",
+    "availability": "preview",
+    "showOnHome": false
+  }
+}

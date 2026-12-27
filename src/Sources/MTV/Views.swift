@@ -13,11 +13,13 @@ private let accent = Color.primary.opacity(0.86)
   let fallbackBlur: CGFloat
   let placeholder: String
   var videoURL: URL? = nil
+  var fitContent: Bool = false
   @State private var loadedImage: NSImage?
   @State private var loadedFromFallback = false
-  init(address: String?, fallbackAddress: String? = nil, fallbackBlur: CGFloat = 0, refresh: ArtworkRefresh? = nil, placeholder: String = "film", videoURL: URL? = nil) {
+  init(address: String?, fallbackAddress: String? = nil, fallbackBlur: CGFloat = 0, refresh: ArtworkRefresh? = nil, placeholder: String = "film", videoURL: URL? = nil, fitContent: Bool = false) {
     self.init(primaryAddresses: address.map { [$0] } ?? [], fallbackAddress: fallbackAddress, fallbackBlur: fallbackBlur, refresh: refresh, placeholder: placeholder)
     self.videoURL = videoURL
+    self.fitContent = fitContent
   }
   init(primaryAddresses: [String], fallbackAddress: String? = nil, fallbackBlur: CGFloat = 0, refresh: ArtworkRefresh? = nil, placeholder: String = "film") {
     self.primaryAddresses = primaryAddresses; self.fallbackAddress = fallbackAddress; self.fallbackBlur = fallbackBlur; self.placeholder = placeholder
@@ -42,8 +44,14 @@ private let accent = Color.primary.opacity(0.86)
       ZStack {
         Color(white: 0.095)
         if let loadedImage {
-          Image(nsImage: loadedImage).resizable().scaledToFill()
-            .blur(radius: loadedFromFallback ? fallbackBlur : 0)
+          if fitContent {
+            Image(nsImage: loadedImage).resizable().scaledToFit()
+              .padding(16)
+              .blur(radius: loadedFromFallback ? fallbackBlur : 0)
+          } else {
+            Image(nsImage: loadedImage).resizable().scaledToFill()
+              .blur(radius: loadedFromFallback ? fallbackBlur : 0)
+          }
         } else {
           Image(systemName: placeholder).font(.system(size: 40)).foregroundStyle(.white.opacity(0.2))
         }
@@ -1117,8 +1125,9 @@ struct RootView: View {
                       } else {
                         Artwork(address: singleEpisode?.poster ?? item.poster,
                           fallbackAddress: videoItem.localMetadata?.seriesPoster ?? item.localMetadata?.seriesPoster,
-                          placeholder: item.source == "mtv.retroarch" ? "arcade.stick.console.fill" : (item.kind == .photo || model.isPhotosModule) ? "photo.on.rectangle.angled" : (item.kind == .audio || model.isMusicModule) ? "music.note" : "film",
-                          videoURL: videoItem.source == "local" && videoItem.localMetadata?.sourceReachable != false ? videoItem.url.flatMap(URL.init(string:)) : nil)
+                          placeholder: item.source == "mtv.retroarch" ? "arcade.stick.console.fill" : item.source == "mtv.moonlight" ? (item.reference == "action:add-host" ? "plus.circle.fill" : item.reference == "action:open" ? "play.tv.fill" : "gamecontroller.fill") : item.source == "mtv.iptv" ? "tv.fill" : item.source == "mtv.youtube" ? "play.rectangle.fill" : (item.kind == .photo || model.isPhotosModule) ? "photo.on.rectangle.angled" : (item.kind == .audio || model.isMusicModule || item.source == "mtv.netease") ? "music.note" : "film",
+                          videoURL: videoItem.source == "local" && videoItem.localMetadata?.sourceReachable != false ? videoItem.url.flatMap(URL.init(string:)) : nil,
+                          fitContent: item.source == "mtv.iptv")
                       }
                     }.frame(height: cardHeight)
                       .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -1423,7 +1432,7 @@ struct RootView: View {
     }
   }
 
-  private func pluginFramelessTile(_ plugin: PluginRecord, column: Int) -> some View {
+  private func pluginFramelessTile(_ plugin: PluginRecord, row: Int, column: Int) -> some View {
     let presentation = plugin.manifest.presentation
     let tint: Color =
       switch presentation?.tint {
@@ -1433,7 +1442,7 @@ struct RootView: View {
       case "purple": .purple
       default: .indigo
       }
-    let selected = model.focus.row == 1 && model.focus.column == column
+    let selected = model.focus.row == row && model.focus.column == column
     return framelessIconTile(
       title: plugin.title,
       icon: BrandIcon.image(for: plugin),
@@ -1442,52 +1451,63 @@ struct RootView: View {
       unavailable: !plugin.isAvailable,
       selected: selected,
       action: { model.openModule(plugin) },
-      hover: { model.focus.select(row: 1, column: column) }
+      hover: { model.focus.select(row: row, column: column) }
     )
   }
 
+  private func pluginGridRowView(rowIndex: Int, rowItems: [PluginRecord?]) -> some View {
+    let focusRow = rowIndex + 1
+    return HStack(alignment: .top, spacing: 22) {
+      ForEach(Array(rowItems.enumerated()), id: \.offset) { colIndex, entry in
+        if let plugin = entry {
+          pluginFramelessTile(plugin, row: focusRow, column: colIndex)
+        } else {
+          framelessIconTile(
+            title: L("管理插件"),
+            icon: nil,
+            fallbackSymbol: "puzzlepiece.extension",
+            fallbackColors: [.indigo, .purple],
+            selected: model.focus.row == focusRow && model.focus.column == colIndex,
+            action: {
+              model.focus.select(row: focusRow, column: colIndex)
+              model.activate()
+            },
+            hover: { model.focus.select(row: focusRow, column: colIndex) }
+          )
+        }
+      }
+      if rowItems.count < 6 {
+        ForEach(0..<(6 - rowItems.count), id: \.self) { _ in
+          Color.clear.frame(maxWidth: .infinity)
+        }
+      }
+    }
+    .id("row-\(focusRow)")
+  }
+
   private var extensionsPluginSection: some View {
-    let items = model.appPlugins
-    let manageCol = items.count
+    let rows = model.appPluginRows
     return VStack(alignment: .leading, spacing: 14) {
       HStack(alignment: .firstTextBaseline) {
         Text(L("插件")).font(.system(size: 22, weight: .bold)).tracking(-0.4)
         Spacer()
-        Text(L("\(items.count) 个插件"))
+        Text(L("\(model.appPlugins.count) 个插件"))
           .font(.system(size: 15)).foregroundStyle(.secondary)
       }
-      HStack(alignment: .top, spacing: 22) {
-        ForEach(Array(items.enumerated()), id: \.element.id) { index, plugin in
-          pluginFramelessTile(plugin, column: index)
-        }
-        framelessIconTile(
-          title: L("管理插件"),
-          icon: nil,
-          fallbackSymbol: "puzzlepiece.extension",
-          fallbackColors: [.indigo, .purple],
-          selected: model.focus.row == 1 && model.focus.column == manageCol,
-          action: {
-            model.focus.select(row: 1, column: manageCol)
-            model.activate()
-          },
-          hover: { model.focus.select(row: 1, column: manageCol) }
-        )
-        let total = items.count + 1
-        if total < 6 {
-          ForEach(0..<(6 - total), id: \.self) { _ in
-            Color.clear.frame(maxWidth: .infinity)
-          }
+      VStack(alignment: .leading, spacing: 22) {
+        ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, rowItems in
+          pluginGridRowView(rowIndex: rowIndex, rowItems: rowItems)
         }
       }
       .padding(.vertical, 6)
     }
-    .id("row-1")
   }
 
   private func installedAppRowView(rowIndex: Int, apps: [InstalledMacApp]) -> some View {
-    HStack(alignment: .top, spacing: 22) {
+    let focusRow = rowIndex + model.installedAppFocusOffset
+    return HStack(alignment: .top, spacing: 22) {
       ForEach(Array(apps.enumerated()), id: \.element.id) { colIndex, app in
-        let selected = model.focus.row == rowIndex + 2 && model.focus.column == colIndex
+        let selected = model.focus.row == focusRow && model.focus.column == colIndex
         framelessIconTile(
           title: app.name,
           icon: BrandIcon.appIcon(forPath: app.path),
@@ -1495,7 +1515,7 @@ struct RootView: View {
           fallbackColors: [.gray, .secondary],
           selected: selected,
           action: { model.launchInstalledApp(app) },
-          hover: { model.focus.select(row: rowIndex + 2, column: colIndex) }
+          hover: { model.focus.select(row: focusRow, column: colIndex) }
         )
         .contextMenu {
           Button { model.launchInstalledApp(app) } label: { Label(L("打开应用"), systemImage: "play.fill") }
@@ -1512,7 +1532,7 @@ struct RootView: View {
         }
       }
     }
-    .id("row-\(rowIndex + 2)")
+    .id("row-\(focusRow)")
   }
 
   var extensions: some View {

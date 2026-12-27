@@ -23,7 +23,7 @@ enum InputAction {
 }
 
 enum TextEntryTarget: Hashable {
-  case search, overviewSearch, smbAddress, smbUsername, smbPassword, metadataQuery, metadataToken, localPath, pluginPath, pluginSourceURL, pluginSourceReference, moduleReference, wifiPassword
+  case search, overviewSearch, smbAddress, smbUsername, smbPassword, metadataQuery, metadataToken, localPath, pluginPath, pluginSourceURL, pluginSourceReference, moduleReference, wifiPassword, moonlightHost, iptvSourceURL
 }
 
 struct LibraryScanObservation: Codable {
@@ -293,6 +293,16 @@ struct LibraryScanObservation: Codable {
   @Published var contextSidebarIndex = 0
   var contextSidebarReturnFocus: (row: Int, column: Int)?
   @Published var quarkSortOrder: QuarkSortOrder = QuarkSortOrder.load()
+  @Published var moonlightHosts: [MoonlightHostConfig] = MoonlightService.loadHosts()
+  @Published var moonlightSelectedHost: String = MoonlightService.loadHosts().first?.host ?? ""
+  @Published var moonlightQuality: MoonlightQualityPreset = MoonlightService.loadQualityPreset()
+  @Published var iptvSources: [IPTVSourceConfig] = IPTVService.allSources()
+  @Published var iptvSelectedSourceID: String = IPTVService.selectedSourceID()
+  var iptvLoadedSourceID: String = ""
+  @Published var iptvChannels: [IPTVChannel] = []
+  @Published var iptvSelectedGroup: String = ""
+  @Published var youtubeFeed: YouTubeChannelFeed = .featured
+  @Published var neteaseChart: NetEaseChart = .hot
   private var bilibiliLastSearch = ""
   var hasBilibiliTabs: Bool { section == .bilibili && activePlugin?.id == "mtv.bilibili" }
   var isRetroArchModule: Bool { section == .bilibili && activePlugin?.id == "mtv.retroarch" }
@@ -320,7 +330,7 @@ struct LibraryScanObservation: Codable {
     let query: String
     let message: String
   }
-  @Published private(set) var moduleLoadFailure: ModuleLoadFailure?
+  @Published var moduleLoadFailure: ModuleLoadFailure?
   var moduleHasFooter: Bool { moduleNextPage != nil || moduleLoadFailure != nil || (moduleNeedsLogin && online.isEmpty && activePlugin?.manifest.authentication != nil) }
   struct ModuleSnapshot {
     let items: [MediaItem]
@@ -380,10 +390,10 @@ struct LibraryScanObservation: Codable {
   var dictationStartedAt: Date = .distantPast
   @Published var inputBarFocus: InputBarFocus = .none
   @Published var inputCursorOffset: Int = 0
-  @Published private(set) var textEntryTarget: TextEntryTarget = .search {
+  @Published var textEntryTarget: TextEntryTarget = .search {
     didSet { keyboardSession = UUID() }
   }
-  @Published private var keyboardDraft = ""
+  @Published var keyboardDraft = ""
   @Published var keyboardSymbols = false
   private var savedKeyboardMode: (Bool, Bool)?
   private var moduleLookupOwner: String?
@@ -394,7 +404,7 @@ struct LibraryScanObservation: Codable {
   var keyboardSecret: Bool { textEntryTarget == .smbPassword || textEntryTarget == .metadataToken || textEntryTarget == .wifiPassword }
   var keyboardNeedsPunctuationRow: Bool {
     switch textEntryTarget {
-    case .smbAddress, .smbUsername, .smbPassword, .metadataToken, .localPath, .pluginPath, .pluginSourceURL, .pluginSourceReference, .moduleReference, .wifiPassword:
+    case .smbAddress, .smbUsername, .smbPassword, .metadataToken, .localPath, .pluginPath, .pluginSourceURL, .pluginSourceReference, .moduleReference, .wifiPassword, .moonlightHost, .iptvSourceURL:
       return true
     case .search, .overviewSearch, .metadataQuery:
       return false
@@ -449,6 +459,8 @@ struct LibraryScanObservation: Codable {
     case .pluginSourceReference: return L("Git Branch or Tag")
     case .moduleReference: return L("打开视频编号或链接")
     case .wifiPassword: return pendingWiFiSSID.map { L("Wi-Fi 密码 · \($0)") } ?? L("Wi-Fi 密码")
+    case .moonlightHost: return L("Moonlight 串流主机 IP")
+    case .iptvSourceURL: return L("IPTV M3U 直播源地址")
     }
   }
   @Published var keyboardFocus = FocusGrid(rows: KeyboardLayout.rows.map(\.count))
@@ -466,7 +478,7 @@ struct LibraryScanObservation: Codable {
   @Published var audioOutputIndex = 0
   @Published var audioOutputDevices: [AudioOutputDevice] = []
   @Published var enginePickerIndex = 0
-  @Published private(set) var preparingPlayback = false
+  @Published var preparingPlayback = false
   var playbackBenchmark: PlaybackBenchmarkRecord?
   var playbackBenchmarkStarted = 0.0
   var benchmarkTimeObserver: NSKeyValueObservation?
@@ -541,7 +553,7 @@ struct LibraryScanObservation: Codable {
   @Published private(set) var checkingModuleContinuation = false
   private var moduleContinuationGeneration = UUID()
   private var moduleContinuationTask: Task<Void, Never>?
-  private var playbackResolveTask: Task<Void, Never>?
+  var playbackResolveTask: Task<Void, Never>?
   var checkingContinuationLabel: String { modulePlaybackContinuation?.value.label ?? "后续内容" }
   func moduleContinuationDiagnosticsForTesting() -> [String: String] {
     guard CommandLine.arguments.contains("--ui-smoke"), let value = modulePlaybackContinuation else { return [:] }
@@ -675,11 +687,11 @@ struct LibraryScanObservation: Codable {
   private var keyMonitor: Any?
   private var pointerMonitor: Any?
   private var returnGestureMonitor: Any?
-  private var loadTask: Task<Void, Never>?
+  var loadTask: Task<Void, Never>?
   private var playbackWatchdog: Task<Void, Never>?
   private var controlsTask: Task<Void, Never>?
-  private var moduleGeneration = UUID()
-  private(set) var playbackRequestID = UUID() {
+  var moduleGeneration = UUID()
+  var playbackRequestID = UUID() {
     didSet { if mediaSessionConsent?.requestID != playbackRequestID { mediaSessionConsent = nil } }
   }
   private(set) var libraryScanObservation: LibraryScanObservation?
@@ -1611,7 +1623,7 @@ struct LibraryScanObservation: Codable {
         if moduleHasFooter { rows.append(1) }
       }
       focus.rows = rows
-    case .extensions: focus.rows = [navigationItemCount, appPlugins.count + 1] + installedAppRows.map(\.count)
+    case .extensions: focus.rows = [navigationItemCount] + appPluginRows.map(\.count) + installedAppRows.map(\.count)
     case .settings: focus.rows = [navigationItemCount] + TVSetting.groups.map(\.count)
     }
     focus.rows[0] = navigationItemCount
@@ -1839,6 +1851,8 @@ struct LibraryScanObservation: Codable {
     let wasNavigation = focus.row == 0
     if hasContextSidebar, wasNavigation, dy > 0, focus.rows.indices.contains(mediaFocusOffset) {
       focus.select(row: mediaFocusOffset, column: 0)
+    } else if section == .extensions, wasNavigation, dy > 0, focus.rows.indices.contains(1) {
+      focus.select(row: 1, column: 0)
     } else if !hasContextSidebar, (hasModuleSubnavigation || moduleIsStreamlined), wasNavigation, dy > 0,
       focus.rows.indices.contains(mediaFocusOffset) {
       focus.select(row: mediaFocusOffset, column: 0)
@@ -2015,6 +2029,22 @@ struct LibraryScanObservation: Codable {
     }
     if plugin.id == "mtv.retroarch" {
       loadRetroArch(query: action == "search" ? (input["query"] ?? search) : search)
+      return
+    }
+    if plugin.id == "mtv.moonlight" {
+      loadMoonlight()
+      return
+    }
+    if plugin.id == "mtv.iptv" {
+      loadIPTV(query: action == "search" ? (input["query"] ?? search) : search)
+      return
+    }
+    if plugin.id == "mtv.youtube" {
+      loadYouTube(query: action == "search" ? (input["query"] ?? search) : search)
+      return
+    }
+    if plugin.id == "mtv.netease" {
+      loadNetEase(query: action == "search" ? (input["query"] ?? search) : search)
       return
     }
 
@@ -2204,6 +2234,10 @@ struct LibraryScanObservation: Codable {
   }
   func activateCard(_ item: MediaItem) {
     if item.source == "mtv.retroarch" { launchRetroArchGame(item); return }
+    if item.source == "mtv.moonlight" { activateMoonlightItem(item); return }
+    if item.source == "mtv.iptv" { playIPTVChannel(item); return }
+    if item.source == "mtv.youtube" { playYouTubeVideo(item); return }
+    if item.source == "mtv.netease" { playNetEaseTrack(item); return }
     if item.kind == .photo || item.kind == .audio { openNativeMedia(item); return }
     if var episode = libraryCatalog.singlePlayableEpisode(of: item) {
       episode.title = item.title
@@ -3189,6 +3223,10 @@ struct LibraryScanObservation: Codable {
         if let ssid = pendingWiFiSSID {
           wifi.connect(ssid: ssid, password: keyboardDraft)
         }
+      case .moonlightHost:
+        addMoonlightHost(keyboardDraft)
+      case .iptvSourceURL:
+        addCustomIPTVSource(keyboardDraft)
       case .search:
         if section == .bilibili, moduleSupportsSearch {
           if hasBilibiliTabs {
@@ -3307,7 +3345,7 @@ struct LibraryScanObservation: Codable {
     guard pinyin.state.input.utf8.count + text.utf8.count <= 256 else { return }
     for character in text.utf8 { applyPinyin(1, Int32(character)) }
   }
-  private func clearPinyin() {
+  func clearPinyin() {
     if pinyin.ready { _ = try? pinyin.apply(3) }
     composing = ""
     candidateIndex = 0
@@ -3999,10 +4037,10 @@ struct LibraryScanObservation: Codable {
         continueWatching.menu(continueWatching.entries[focus.column].id)
       } else if section == .home, focus.row == watchlistRow, watchlist.entries.indices.contains(focus.column) {
         watchlist.menu(watchlist.entries[focus.column].id)
-      } else if section == .extensions, focus.row >= 2,
-        installedAppRows.indices.contains(focus.row - 2),
-        installedAppRows[focus.row - 2].indices.contains(focus.column) {
-        presentInstalledAppActions(installedAppRows[focus.row - 2][focus.column])
+      } else if section == .extensions, focus.row >= installedAppFocusOffset,
+        installedAppRows.indices.contains(focus.row - installedAppFocusOffset),
+        installedAppRows[focus.row - installedAppFocusOffset].indices.contains(focus.column) {
+        presentInstalledAppActions(installedAppRows[focus.row - installedAppFocusOffset][focus.column])
       } else if let focusedItem = focusedGridMediaItem() {
         presentItemActions(for: focusedItem)
       } else { navigate(.settings) }
@@ -4168,15 +4206,22 @@ struct LibraryScanObservation: Codable {
       return
     }
     if section == .extensions {
-      if row == 1 {
-        if col < appPlugins.count {
-          openModule(appPlugins[col])
-        } else {
-          pluginManager.present()
+      let pluginRowIdx = row - 1
+      if pluginRowIdx >= 0 && pluginRowIdx < appPluginRows.count {
+        let rowItems = appPluginRows[pluginRowIdx]
+        if rowItems.indices.contains(col) {
+          if let plugin = rowItems[col] {
+            openModule(plugin)
+          } else {
+            pluginManager.present()
+          }
         }
-      } else if row >= 2, installedAppRows.indices.contains(row - 2),
-        installedAppRows[row - 2].indices.contains(col) {
-        launchInstalledApp(installedAppRows[row - 2][col])
+      } else {
+        let appRowIdx = row - installedAppFocusOffset
+        if installedAppRows.indices.contains(appRowIdx),
+          installedAppRows[appRowIdx].indices.contains(col) {
+          launchInstalledApp(installedAppRows[appRowIdx][col])
+        }
       }
       return
     }
@@ -4343,6 +4388,9 @@ struct LibraryScanObservation: Codable {
     openAdjacentVideo(episode)
   }
   func play(_ item: MediaItem, fromBeginning: Bool = false, preferOriginal: Bool = false, sessionAccessOverride: PluginClient.SessionAccess? = nil, switchingVideo: Bool = false) {
+    if item.source == "mtv.iptv" { playIPTVChannel(item); return }
+    if item.source == "mtv.youtube" { playYouTubeVideo(item, fromBeginning: fromBeginning); return }
+    if item.source == "mtv.netease" { playNetEaseTrack(item); return }
     if item.kind == .photo || item.kind == .audio { openNativeMedia(item); return }
     if item.source == "local" || item.collectionReference != nil {
       syncOrConfigureDetailShelf(for: item)
@@ -4658,7 +4706,7 @@ struct LibraryScanObservation: Codable {
     guard CommandLine.arguments.contains("--ui-smoke"), let hls = remoteMedia?.indexedHLS else { throw CocoaError(.featureUnsupported) }
     return try await HLSSampleAudioProbe.decode(hls.testAudioSample())
   }
-  private func startSelectedPlayback(
+  func startSelectedPlayback(
     url: URL, item: MediaItem, engine: PlaybackEngineChoice, asset: AVAsset? = nil, fromBeginning: Bool = false, containerPlan: VLCContainerPlan = .standard, subtitleRestart: SubtitlePlaybackRestart? = nil, moduleContinuation: ModulePlaybackContinuation? = nil
   ) {
     if item.source == "local", currentSMBBoundary != nil {

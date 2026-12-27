@@ -22,6 +22,7 @@ import SwiftUI
   @Published private(set) var livePhotoPlaying = false
   @Published private(set) var videoPlayer: AVPlayer?
   @Published private(set) var audioArtwork: NSImage?
+  @Published private(set) var lyrics: [LyricLine] = []
   @Published private(set) var message = ""
   @Published private(set) var icloudProgress: Double?
   @Published private(set) var details: ApplePhotosLibrary.AssetDetails?
@@ -293,6 +294,32 @@ import SwiftUI
     }
   }
 
+  func openRemoteAudio(_ item: MediaItem, url: URL, headers: [String: String] = [:], artworkURL: URL? = nil, lyrics: [LyricLine] = []) {
+    close()
+    self.item = item
+    self.lyrics = lyrics
+    let attempt = generation
+    mode = .audio
+    let asset = AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
+    let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+    self.player = player
+    audioState = "loading"
+    do { player.audioOutputDeviceUniqueID = try AudioOutputHardware.resolve()?.uid }
+    catch { message = error.localizedDescription; audioState = "failed"; return }
+    player.volume = volume * systemVolumeScale
+    if let artworkURL {
+      loading = Task {
+        guard let (data, _) = try? await SystemProxyResolver.directSession(timeout: 8).data(from: artworkURL),
+              !Task.isCancelled,
+              let cg = await Self.decodeImage(data, maxPixel: 1024) else { return }
+        guard generation == attempt else { return }
+        audioArtwork = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+      }
+    }
+    attachPlayerObservers(player, attempt: attempt, isVideo: false)
+    player.play()
+  }
+
   private func attachPlayerObservers(_ player: AVPlayer, attempt: UUID, isVideo: Bool) {
     audioStatusObservation = player.observe(\.currentItem?.status, options: [.initial, .new]) { [weak self, weak player] _, _ in
       Task { @MainActor in
@@ -499,7 +526,7 @@ import SwiftUI
     if wasAppleMusic { Task { await AppleMusicBridge.shared.pause() } }
     if let observer, let player { player.removeTimeObserver(observer) }
     if let endedObserver { NotificationCenter.default.removeObserver(endedObserver) }; endedObserver = nil
-    audioStatusObservation = nil; audioArtwork = nil
+    audioStatusObservation = nil; audioArtwork = nil; lyrics = []
     observer = nil; audioObservation = nil
     player?.pause(); player = nil
     videoPlayer = nil
@@ -683,6 +710,29 @@ struct NativeMediaPanel: View {
           }
           Text(controller.item?.title ?? "").font(.system(size: 40, weight: .bold))
           Text(controller.item?.subtitle ?? "").font(.title2).foregroundStyle(.secondary)
+          if !controller.lyrics.isEmpty {
+            let activeIdx = NetEaseMusicCatalog.activeLyricIndex(in: controller.lyrics, at: controller.elapsed) ?? 0
+            VStack(spacing: 8) {
+              if activeIdx > 0 {
+                Text(controller.lyrics[activeIdx - 1].text)
+                  .font(.system(size: 16, weight: .regular))
+                  .foregroundStyle(.white.opacity(0.40))
+                  .lineLimit(1)
+              }
+              Text(controller.lyrics[activeIdx].text)
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+              if activeIdx + 1 < controller.lyrics.count {
+                Text(controller.lyrics[activeIdx + 1].text)
+                  .font(.system(size: 16, weight: .regular))
+                  .foregroundStyle(.white.opacity(0.46))
+                  .lineLimit(1)
+              }
+            }
+            .frame(maxWidth: 760, minHeight: 74)
+          }
           if controller.duration > 0 {
             VStack(spacing: 8) {
               ProgressView(value: min(controller.elapsed, controller.duration), total: max(1, controller.duration))

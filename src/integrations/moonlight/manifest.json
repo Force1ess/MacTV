@@ -1,0 +1,22 @@
+{
+  "id": "mtv.moonlight",
+  "name": "Moonlight",
+  "localizedNames": {
+    "en": "Moonlight",
+    "zh-Hans": "Moonlight 串流"
+  },
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "plugin.js",
+  "domains": [],
+  "capabilities": [
+    "browse"
+  ],
+  "presentation": {
+    "symbol": "gamecontroller.fill",
+    "tint": "cyan",
+    "summary": "局域网低延迟串流 Windows / PC 游戏（Moonlight + Sunshine）",
+    "availability": "preview",
+    "showOnHome": false
+  }
+}
