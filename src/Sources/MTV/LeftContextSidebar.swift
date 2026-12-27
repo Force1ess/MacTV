@@ -1,0 +1,847 @@
+import MTVCore
+import SwiftUI
+
+enum QuarkSortOrder: String, CaseIterable, Identifiable {
+  case nameAsc = "name_asc"
+  case nameDesc = "name_desc"
+  case dateDesc = "date_desc"
+  case sizeDesc = "size_desc"
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .nameAsc: L("名称 A → Z")
+    case .nameDesc: L("名称 Z → A")
+    case .dateDesc: L("最新修改")
+    case .sizeDesc: L("文件大小")
+    }
+  }
+
+  var symbol: String {
+    switch self {
+    case .nameAsc: "text.alignleft"
+    case .nameDesc: "arrow.up.arrow.down"
+    case .dateDesc: "clock"
+    case .sizeDesc: "internaldrive"
+    }
+  }
+
+  static func load() -> Self {
+    guard !CommandLine.arguments.contains("--ui-smoke"),
+      let raw = UserDefaults.standard.string(forKey: "mtv.quark.sortOrder"),
+      let value = Self(rawValue: raw) else { return .nameAsc }
+    return value
+  }
+}
+
+struct ContextSidebarItem: Identifiable {
+  let id: String
+  let title: String
+  let subtitle: String?
+  let symbol: String
+  let isActive: Bool
+  let badge: String?
+  let action: () -> Void
+}
+
+struct ContextSidebarSection: Identifiable {
+  let id: String
+  let title: String
+  let items: [ContextSidebarItem]
+}
+
+extension AppModel {
+  var appPlugins: [PluginRecord] {
+    plugins.filter { $0.id != "mtv.bilibili" && $0.id != "mtv.quark" }
+  }
+
+  var hasContextSidebar: Bool {
+    if section == .library { return true }
+    if section == .bilibili, let id = activePlugin?.id {
+      return id == "mtv.bilibili" || id == "mtv.quark" || id == "mtv.retroarch"
+    }
+    return false
+  }
+
+  var contextSidebarTitle: String {
+    if section == .library { return L("影片") }
+    if activePlugin?.id == "mtv.bilibili" { return L("哔哩哔哩") }
+    if activePlugin?.id == "mtv.quark" { return L("夸克网盘") }
+    if activePlugin?.id == "mtv.retroarch" { return "RetroArch" }
+    return moduleTitle
+  }
+
+  var contextSidebarStatusLabel: String {
+    if section == .library {
+      if !search.isEmpty { return L("搜索：") + search }
+      let kindTitle = libraryBrowseOptions.kind.title
+      let orderTitle = libraryBrowseOptions.orderSummary
+      return libraryBrowseOptions.kind == .all ? orderTitle : "\(kindTitle) · \(orderTitle)"
+    }
+    if activePlugin?.id == "mtv.bilibili" {
+      if bilibiliChannel == .search && !search.isEmpty {
+        return L("搜索：") + search
+      }
+      return LT(bilibiliChannel.title)
+    }
+    if activePlugin?.id == "mtv.quark" {
+      return quarkSortOrder.title
+    }
+    if activePlugin?.id == "mtv.retroarch" {
+      if !search.isEmpty { return L("搜索：") + search }
+      return retroArchSelectedSystem.isEmpty ? L("全部主机") : retroArchSelectedSystem
+    }
+    return moduleTitle
+  }
+
+  func setQuarkSortOrder(_ order: QuarkSortOrder) {
+    let changed = quarkSortOrder != order
+    quarkSortOrder = order
+    if !CommandLine.arguments.contains("--ui-smoke") {
+      UserDefaults.standard.set(order.rawValue, forKey: "mtv.quark.sortOrder")
+    }
+    if changed && activePlugin?.id == "mtv.quark" {
+      focusFirstModuleItemOnLoad = true
+      loadModule()
+    }
+  }
+
+  var contextSidebarSections: [ContextSidebarSection] {
+    if section == .library {
+      return librarySidebarSections
+    }
+    if activePlugin?.id == "mtv.bilibili" {
+      return bilibiliSidebarSections
+    }
+    if activePlugin?.id == "mtv.quark" {
+      return quarkSidebarSections
+    }
+    if activePlugin?.id == "mtv.retroarch" {
+      return retroArchSidebarSections
+    }
+    return []
+  }
+
+  var contextSidebarFlatItems: [ContextSidebarItem] {
+    contextSidebarSections.flatMap(\.items)
+  }
+
+  private var librarySidebarSections: [ContextSidebarSection] {
+    var searchItems: [ContextSidebarItem] = [
+      ContextSidebarItem(
+        id: "lib.search",
+        title: L("搜索影片"),
+        subtitle: search.isEmpty ? nil : search,
+        symbol: "magnifyingglass",
+        isActive: !search.isEmpty,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        if !self.hasLibrarySource { self.presentSourceSetup() } else { self.showKeyboard() }
+      }
+    ]
+    if !search.isEmpty {
+      searchItems.append(
+        ContextSidebarItem(
+          id: "lib.clearSearch",
+          title: L("清除搜索"),
+          subtitle: nil,
+          symbol: "xmark.circle",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.search = ""
+          self.rootBrowseCache = nil
+          self.rebuildFocus()
+          self.closeContextSidebar(restoreFocus: false)
+          if !self.visibleItems.isEmpty { self.focus.select(row: self.mediaFocusOffset, column: 0) }
+        }
+      )
+    }
+
+    let visibleKinds: [LibraryBrowseKind] = [.all, .movies, .series, .extras]
+    let kindItems: [ContextSidebarItem] = visibleKinds.map { kind in
+      let active = libraryBrowseOptions.kind == kind
+      let symbol: String
+      switch kind {
+      case .all: symbol = "square.grid.2x2"
+      case .movies: symbol = "film"
+      case .series: symbol = "tv"
+      case .extras: symbol = "tray.full"
+      }
+      return ContextSidebarItem(
+        id: "lib.kind.\(kind.rawValue)",
+        title: kind.title,
+        subtitle: nil,
+        symbol: symbol,
+        isActive: active,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        var opts = self.libraryBrowseOptions
+        opts.kind = kind
+        self.applyLibraryBrowse(opts)
+        self.closeContextSidebar(restoreFocus: false)
+        if !self.visibleItems.isEmpty { self.focus.select(row: self.mediaFocusOffset, column: 0) }
+      }
+    }
+
+    let sortItems: [ContextSidebarItem] = LibraryBrowseOrder.allCases.map { order in
+      let active = libraryBrowseOptions.order == order
+      let arrow: String?
+      if active {
+        let ascending = order == .title ? !libraryBrowseOptions.reversed : libraryBrowseOptions.reversed
+        arrow = ascending ? "↑" : "↓"
+      } else {
+        arrow = nil
+      }
+      let symbol: String
+      switch order {
+      case .lastWatched: symbol = "clock"
+      case .addedDate: symbol = "sparkles"
+      case .title: symbol = "text.alignleft"
+      case .year: symbol = "calendar"
+      }
+      return ContextSidebarItem(
+        id: "lib.sort.\(order.rawValue)",
+        title: order.title,
+        subtitle: nil,
+        symbol: symbol,
+        isActive: active,
+        badge: arrow
+      ) { [weak self] in
+        guard let self else { return }
+        var opts = self.libraryBrowseOptions
+        if opts.order == order {
+          opts.reversed.toggle()
+        } else {
+          opts.order = order
+          opts.reversed = false
+        }
+        self.applyLibraryBrowse(opts)
+        self.closeContextSidebar(restoreFocus: false)
+        if !self.visibleItems.isEmpty { self.focus.select(row: self.mediaFocusOffset, column: 0) }
+      }
+    }
+
+    var manageItems: [ContextSidebarItem] = []
+    if needsSMBReconnect {
+      manageItems.append(
+        ContextSidebarItem(
+          id: "lib.reconnectSMB",
+          title: L("重新连接 NAS"),
+          subtitle: nil,
+          symbol: "externaldrive.connected.to.line.below",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.reconnectSMB()
+        }
+      )
+    }
+    if !libraryPath.isEmpty, let series = libraryPath.first {
+      manageItems.append(
+        ContextSidebarItem(
+          id: "lib.matchMetadata",
+          title: L("匹配信息"),
+          subtitle: series.title,
+          symbol: "wand.and.stars",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.metadata.present(series)
+        }
+      )
+    }
+    manageItems.append(
+      ContextSidebarItem(
+        id: "lib.sources",
+        title: L("媒体来源"),
+        subtitle: nil,
+        symbol: "rectangle.stack",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.presentSavedSources()
+      }
+    )
+    manageItems.append(
+      ContextSidebarItem(
+        id: "lib.rescan",
+        title: L("重新扫描"),
+        subtitle: nil,
+        symbol: "arrow.clockwise",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: true)
+        self.scanLibrary(showFailure: true, forceFull: true)
+      }
+    )
+
+    var sections = [
+      ContextSidebarSection(id: "lib.s.search", title: L("搜索"), items: searchItems),
+    ]
+    if libraryPath.isEmpty {
+      sections.append(ContextSidebarSection(id: "lib.s.kind", title: L("筛选"), items: kindItems))
+      sections.append(ContextSidebarSection(id: "lib.s.sort", title: L("排序"), items: sortItems))
+    }
+    sections.append(ContextSidebarSection(id: "lib.s.manage", title: L("管理"), items: manageItems))
+    return sections
+  }
+
+  private var bilibiliSidebarSections: [ContextSidebarSection] {
+    let channelOrder: [(BilibiliChannel, String)] = [
+      (.home, "sparkles"),
+      (.popular, "flame"),
+      (.ranking, "chart.bar.fill"),
+      (.dynamic, "bell.badge"),
+      (.favorites, "star.fill"),
+      (.watchLater, "clock.arrow.circlepath"),
+    ]
+    let channelItems: [ContextSidebarItem] = channelOrder.map { channel, symbol in
+      let active = bilibiliChannel == channel && search.isEmpty
+      return ContextSidebarItem(
+        id: "bili.ch.\(channel.rawValue)",
+        title: LT(channel.title),
+        subtitle: nil,
+        symbol: symbol,
+        isActive: active,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        if let idx = BilibiliChannel.allCases.firstIndex(of: channel) {
+          self.focusFirstModuleItemOnLoad = true
+          self.selectBilibiliChannel(at: idx, openSearchIfEmpty: false)
+          if !self.visibleItems.isEmpty { self.focus.select(row: self.mediaFocusOffset, column: 0) }
+        }
+      }
+    }
+
+    var toolItems: [ContextSidebarItem] = [
+      ContextSidebarItem(
+        id: "bili.search",
+        title: L("搜索视频"),
+        subtitle: (bilibiliChannel == .search && !search.isEmpty) ? search : nil,
+        symbol: "magnifyingglass",
+        isActive: bilibiliChannel == .search && !search.isEmpty,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.bilibiliChannel = .search
+        self.showKeyboard()
+      }
+    ]
+    if bilibiliChannel == .search && !search.isEmpty {
+      toolItems.append(
+        ContextSidebarItem(
+          id: "bili.clearSearch",
+          title: L("清除搜索"),
+          subtitle: nil,
+          symbol: "xmark.circle",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.search = ""
+          if let idx = BilibiliChannel.allCases.firstIndex(of: .home) {
+            self.focusFirstModuleItemOnLoad = true
+            self.selectBilibiliChannel(at: idx, openSearchIfEmpty: false)
+          }
+        }
+      )
+    }
+    if moduleSupportsLookup {
+      toolItems.append(
+        ContextSidebarItem(
+          id: "bili.lookup",
+          title: L("视频号直达"),
+          subtitle: "BV / AV",
+          symbol: "link",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.showModuleLookup()
+        }
+      )
+    }
+    toolItems.append(
+      ContextSidebarItem(
+        id: "bili.refresh",
+        title: L("刷新列表"),
+        subtitle: nil,
+        symbol: "arrow.clockwise",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.focusFirstModuleItemOnLoad = true
+        if self.bilibiliChannel == .search && !self.search.isEmpty {
+          self.loadModule(action: "search", input: ["query": self.search])
+        } else {
+          self.loadModule()
+        }
+      }
+    )
+
+    var sections = [
+      ContextSidebarSection(id: "bili.s.channels", title: L("频道"), items: channelItems),
+      ContextSidebarSection(id: "bili.s.tools", title: L("工具"), items: toolItems),
+    ]
+    if let plugin = activePlugin, plugin.manifest.authentication != nil {
+      let accountItem = ContextSidebarItem(
+        id: "bili.account",
+        title: login.accountTitle(for: plugin),
+        subtitle: L("管理哔哩哔哩账号"),
+        symbol: "person.crop.circle",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.showLogin(plugin)
+      }
+      sections.append(ContextSidebarSection(id: "bili.s.account", title: L("账号"), items: [accountItem]))
+    }
+    return sections
+  }
+
+  private var quarkSidebarSections: [ContextSidebarSection] {
+    let sortItems: [ContextSidebarItem] = QuarkSortOrder.allCases.map { order in
+      ContextSidebarItem(
+        id: "quark.sort.\(order.rawValue)",
+        title: order.title,
+        subtitle: nil,
+        symbol: order.symbol,
+        isActive: quarkSortOrder == order,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.setQuarkSortOrder(order)
+      }
+    }
+
+    var actionItems: [ContextSidebarItem] = [
+      ContextSidebarItem(
+        id: "quark.refresh",
+        title: L("刷新目录"),
+        subtitle: nil,
+        symbol: "arrow.clockwise",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.focusFirstModuleItemOnLoad = true
+        self.loadModule()
+      }
+    ]
+    if !modulePath.isEmpty {
+      actionItems.append(
+        ContextSidebarItem(
+          id: "quark.up",
+          title: L("返回上一级"),
+          subtitle: nil,
+          symbol: "arrow.uturn.backward",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          _ = self.backModuleFolder()
+        }
+      )
+      actionItems.append(
+        ContextSidebarItem(
+          id: "quark.root",
+          title: L("返回根目录"),
+          subtitle: nil,
+          symbol: "house",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.modulePath = []
+          self.moduleHistory = []
+          self.focusFirstModuleItemOnLoad = true
+          self.loadModule()
+        }
+      )
+    }
+
+    var sections = [
+      ContextSidebarSection(id: "quark.s.sort", title: L("排序"), items: sortItems),
+      ContextSidebarSection(id: "quark.s.actions", title: L("目录"), items: actionItems),
+    ]
+    if let plugin = activePlugin, plugin.manifest.authentication != nil {
+      let accountItem = ContextSidebarItem(
+        id: "quark.account",
+        title: login.accountTitle(for: plugin),
+        subtitle: L("管理夸克网盘账号"),
+        symbol: "person.crop.circle",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.showLogin(plugin)
+      }
+      sections.append(ContextSidebarSection(id: "quark.s.account", title: L("账号"), items: [accountItem]))
+    }
+    return sections
+  }
+
+  private var retroArchSidebarSections: [ContextSidebarSection] {
+    let sysItems: [ContextSidebarItem] = retroArchSystems.map { sys in
+      let title = sys.isEmpty ? L("全部主机") : sys
+      return ContextSidebarItem(
+        id: "ra.sys.\(sys)",
+        title: title,
+        subtitle: nil,
+        symbol: sys.isEmpty ? "gamecontroller.fill" : "cpu",
+        isActive: retroArchSelectedSystem == sys,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.selectRetroArchSystem(sys)
+        if !self.visibleItems.isEmpty { self.focus.select(row: self.mediaFocusOffset, column: 0) }
+      }
+    }
+
+    var actionItems: [ContextSidebarItem] = [
+      ContextSidebarItem(
+        id: "ra.search",
+        title: L("搜索游戏"),
+        subtitle: search.isEmpty ? nil : search,
+        symbol: "magnifyingglass",
+        isActive: !search.isEmpty,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.showKeyboard()
+      },
+      ContextSidebarItem(
+        id: "ra.refresh",
+        title: L("刷新游戏库"),
+        subtitle: nil,
+        symbol: "arrow.clockwise",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.loadRetroArch(query: self.search)
+      },
+      ContextSidebarItem(
+        id: "ra.roms",
+        title: L("ROM 目录"),
+        subtitle: nil,
+        symbol: "folder.badge.plus",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.presentRetroArchROMFolderPicker()
+      },
+      ContextSidebarItem(
+        id: "ra.open",
+        title: L("打开 RetroArch"),
+        subtitle: nil,
+        symbol: "arrow.up.forward.app",
+        isActive: false,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.openRetroArchApp()
+      },
+    ]
+    if !search.isEmpty {
+      actionItems.insert(
+        ContextSidebarItem(
+          id: "ra.clearSearch",
+          title: L("清除搜索"),
+          subtitle: nil,
+          symbol: "xmark.circle",
+          isActive: false,
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.search = ""
+          self.loadRetroArch(query: "")
+        },
+        at: 1
+      )
+    }
+
+    return [
+      ContextSidebarSection(id: "ra.s.sys", title: L("游戏主机"), items: sysItems),
+      ContextSidebarSection(id: "ra.s.actions", title: L("操作"), items: actionItems),
+    ]
+  }
+
+  func openContextSidebar() {
+    guard hasContextSidebar else { return }
+    let items = contextSidebarFlatItems
+    guard !items.isEmpty else { return }
+    contextSidebarReturnFocus = (focus.row, focus.column)
+    if let activeIdx = items.firstIndex(where: \.isActive) {
+      contextSidebarIndex = activeIdx
+    } else {
+      contextSidebarIndex = 0
+    }
+    contextSidebarVisible = true
+  }
+
+  func closeContextSidebar(restoreFocus: Bool) {
+    guard contextSidebarVisible else { return }
+    contextSidebarVisible = false
+    if restoreFocus, let saved = contextSidebarReturnFocus {
+      focus.select(row: saved.row, column: saved.column)
+    }
+    contextSidebarReturnFocus = nil
+  }
+
+  func handleContextSidebar(_ action: InputAction) {
+    let items = contextSidebarFlatItems
+    guard !items.isEmpty else {
+      closeContextSidebar(restoreFocus: true)
+      return
+    }
+    switch action {
+    case .up:
+      contextSidebarIndex = max(0, contextSidebarIndex - 1)
+    case .down:
+      contextSidebarIndex = min(items.count - 1, contextSidebarIndex + 1)
+    case .right, .back, .menu:
+      closeContextSidebar(restoreFocus: true)
+    case .home:
+      closeContextSidebar(restoreFocus: false)
+      navigate(.home)
+    case .select:
+      let idx = min(max(0, contextSidebarIndex), items.count - 1)
+      items[idx].action()
+    default:
+      break
+    }
+  }
+}
+
+struct ContextSidebarHintBar: View {
+  @ObservedObject var model: AppModel
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Button {
+        model.openContextSidebar()
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "chevron.left")
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(.secondary)
+          Text(model.contextSidebarStatusLabel)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(.primary.opacity(0.08), in: Capsule())
+      }
+      .buttonStyle(.plain)
+      .focusable(false)
+
+      if model.section == .library && !model.libraryPath.isEmpty {
+        Text(model.libraryPath.map(\.title).joined(separator: "  ›  "))
+          .font(.system(size: 15, weight: .medium))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      } else if model.section == .bilibili && !model.modulePath.isEmpty {
+        Text(model.modulePath.map(\.title).joined(separator: "  ›  "))
+          .font(.system(size: 15, weight: .medium))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+
+      Spacer(minLength: 8)
+
+      Text(model.section == .library ? L("\(model.visibleItems.count) 项") : L("最左列按 ← 展开侧边栏"))
+        .font(.system(size: 13, weight: .medium))
+        .foregroundStyle(.secondary.opacity(0.75))
+        .lineLimit(1)
+    }
+  }
+}
+
+struct LeftContextSidebar: View {
+  @ObservedObject var model: AppModel
+
+  private var scrim: some View {
+    LinearGradient(
+      colors: [.black.opacity(0.76), .black.opacity(0.36), .clear, .clear],
+      startPoint: .leading,
+      endPoint: .trailing
+    )
+    .ignoresSafeArea()
+    .contentShape(Rectangle())
+    .onTapGesture {
+      model.closeContextSidebar(restoreFocus: true)
+    }
+  }
+
+  private var header: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 10) {
+      Image(systemName: "sidebar.left")
+        .font(.system(size: 18, weight: .bold))
+        .foregroundStyle(.white.opacity(0.85))
+      Text(model.contextSidebarTitle)
+        .font(.system(size: 22, weight: .bold))
+        .foregroundStyle(.white)
+      Spacer()
+    }
+  }
+
+  private func sidebarRow(item: ContextSidebarItem, flatIndex: Int) -> some View {
+    let focused = model.contextSidebarIndex == flatIndex
+    let fgColor: Color = focused ? .black : .white.opacity(item.isActive ? 1.0 : 0.78)
+    let subColor: Color = focused ? .black.opacity(0.68) : .white.opacity(0.55)
+    let bgColor: Color = focused ? .white : Color.white.opacity(item.isActive ? 0.13 : 0.04)
+    return Button {
+      model.contextSidebarIndex = flatIndex
+      item.action()
+    } label: {
+      HStack(spacing: 12) {
+        Image(systemName: item.symbol)
+          .font(.system(size: 16, weight: .semibold))
+          .frame(width: 22, alignment: .center)
+          .foregroundStyle(fgColor)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(item.title)
+            .font(.system(size: 16, weight: focused || item.isActive ? .semibold : .medium))
+            .foregroundStyle(fgColor)
+            .lineLimit(1)
+          if let subtitle = item.subtitle, !subtitle.isEmpty {
+            Text(subtitle)
+              .font(.system(size: 12, weight: .regular))
+              .foregroundStyle(subColor)
+              .lineLimit(1)
+          }
+        }
+        Spacer(minLength: 6)
+        if let badge = item.badge {
+          Text(badge)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(fgColor)
+        }
+        if item.isActive {
+          Image(systemName: "checkmark")
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(focused ? Color.black : Color.cyan)
+        }
+      }
+      .padding(.horizontal, 14)
+      .padding(.vertical, 9)
+      .background(bgColor, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .focusable(false)
+    .onHover { hovering in
+      if hovering { model.contextSidebarIndex = flatIndex }
+    }
+    .id(flatIndex)
+  }
+
+  private var sectionsList: some View {
+    let sections = model.contextSidebarSections
+    var runningOffsets: [Int] = []
+    var cursor = 0
+    for sec in sections {
+      runningOffsets.append(cursor)
+      cursor += sec.items.count
+    }
+    return ScrollViewReader { proxy in
+      ScrollView(.vertical, showsIndicators: false) {
+        VStack(alignment: .leading, spacing: 14) {
+          ForEach(Array(sections.enumerated()), id: \.element.id) { secIdx, sec in
+            sectionBlock(section: sec, baseOffset: runningOffsets[secIdx])
+          }
+        }
+        .padding(.vertical, 2)
+      }
+      .onAppear {
+        proxy.scrollTo(model.contextSidebarIndex, anchor: .center)
+      }
+      .onChange(of: model.contextSidebarIndex) { _, idx in
+        withAnimation(.easeInOut(duration: 0.14)) {
+          proxy.scrollTo(idx, anchor: .center)
+        }
+      }
+    }
+  }
+
+  private func sectionBlock(section: ContextSidebarSection, baseOffset: Int) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(section.title)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.48))
+        .padding(.horizontal, 6)
+      ForEach(Array(section.items.enumerated()), id: \.element.id) { localIdx, item in
+        sidebarRow(item: item, flatIndex: baseOffset + localIdx)
+      }
+    }
+  }
+
+  private var footerHint: some View {
+    Text(L("↑ ↓ 选择 · 确认 执行 · → 或 返回 收起"))
+      .font(.system(size: 12))
+      .foregroundStyle(.white.opacity(0.52))
+      .lineLimit(1)
+  }
+
+  var body: some View {
+    ZStack(alignment: .leading) {
+      scrim
+      VStack(alignment: .leading, spacing: 16) {
+        header
+        sectionsList
+        footerHint
+      }
+      .padding(22)
+      .frame(width: 320)
+      .frame(maxHeight: .infinity)
+      .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+      .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 24, style: .continuous)
+          .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+      )
+      .padding(.vertical, 24)
+      .padding(.leading, 24)
+    }
+    .foregroundStyle(.white)
+    .preferredColorScheme(.dark)
+    .transition(.move(edge: .leading).combined(with: .opacity))
+  }
+}

@@ -97,14 +97,16 @@ struct LibraryTests {
     #expect(files.count == 4)
     #expect(files.first { $0.url?.contains("A.Film") == true }?.title == "A Film")
     let catalog = LibraryCatalog.build(files)
-    #expect(catalog.root.count == 2)
-    let series = try #require(catalog.root.first { $0.kind == .series })
-    #expect(series.title == "剧集正式名称")
-    let seasons = try #require(catalog.children[series.id])
-    try #require(seasons.count == 2)
-    #expect(seasons.map(\.title) == ["第 1 季", "第 2 季"])
-    #expect(catalog.children[seasons[0].id]?.map { $0.localMetadata?.episode } == [2, 10])
-    #expect(catalog.children[seasons[1].id]?.first?.title == "元数据集名")
+    #expect(catalog.root.count == 3)
+    let seriesCards = catalog.root.filter { $0.kind == .series }
+    try #require(seriesCards.count == 2)
+    #expect(seriesCards.map(\.title) == ["剧集正式名称 · 第 1 季", "剧集正式名称 · 第 2 季"])
+    let s1 = try #require(catalog.children[seriesCards[0].id]?.first)
+    let s2 = try #require(catalog.children[seriesCards[1].id]?.first)
+    #expect(s1.title == "第 1 季")
+    #expect(s2.title == "第 2 季")
+    #expect(catalog.children[s1.id]?.map { $0.localMetadata?.episode } == [2, 10])
+    #expect(catalog.children[s2.id]?.first?.title == "元数据集名")
     #expect(
       try String(
         contentsOf: root.appendingPathComponent("Show/Season 2/S02E01.nfo"), encoding: .utf8)
@@ -208,13 +210,10 @@ struct LibraryLinkedMetadataTests {
       ))
     }
     let catalog = LibraryCatalog.build(files)
-    #expect(catalog.root.count == 1)
-    let series = try #require(catalog.root.first)
-    let seasons = try #require(catalog.children[series.id])
-    #expect(seasons.count == 2)
-    #expect(seasons[0].title == "第 1 季")
-    #expect(seasons[1].title == "第 2 季 · After Story")
-    for season in seasons {
+    #expect(catalog.root.count == 2)
+    #expect(catalog.root.map(\.title) == ["CLANNAD · 第 1 季", "CLANNAD · 第 2 季 · After Story"])
+    for series in catalog.root {
+      let season = try #require(catalog.children[series.id]?.first)
       let eps = try #require(catalog.children[season.id])
       #expect(eps.count == 4)
       #expect(eps.allSatisfy { $0.kind != .versions })

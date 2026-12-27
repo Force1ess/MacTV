@@ -78,7 +78,7 @@ struct LibraryScanObservation: Codable {
   let libraryBrowser = LibraryBrowseController()
   private var libraryBrowseSubscription: AnyCancellable?
   @Published private(set) var libraryBrowseOptions = LibraryBrowseOptions()
-  private var rootBrowseCache: (options: LibraryBrowseOptions, query: String, items: [MediaItem])?
+  var rootBrowseCache: (options: LibraryBrowseOptions, query: String, items: [MediaItem])?
   private var overviewSubscription: AnyCancellable?
   private var pendingOverviewItem: (selection: LibrarySourceSelection, id: String, generation: UUID, returnTo: SavedContentReturn?)?
   lazy var continueWatching = ContinueWatchingController(store: resumeStore)
@@ -289,6 +289,10 @@ struct LibraryScanObservation: Codable {
   @Published var pluginIssues: [String] = []
   @Published var activePlugin: PluginRecord?
   @Published var bilibiliChannel: BilibiliChannel = .home
+  @Published var contextSidebarVisible = false
+  @Published var contextSidebarIndex = 0
+  var contextSidebarReturnFocus: (row: Int, column: Int)?
+  @Published var quarkSortOrder: QuarkSortOrder = QuarkSortOrder.load()
   private var bilibiliLastSearch = ""
   var hasBilibiliTabs: Bool { section == .bilibili && activePlugin?.id == "mtv.bilibili" }
   var isRetroArchModule: Bool { section == .bilibili && activePlugin?.id == "mtv.retroarch" }
@@ -318,7 +322,7 @@ struct LibraryScanObservation: Codable {
   }
   @Published private(set) var moduleLoadFailure: ModuleLoadFailure?
   var moduleHasFooter: Bool { moduleNextPage != nil || moduleLoadFailure != nil || (moduleNeedsLogin && online.isEmpty && activePlugin?.manifest.authentication != nil) }
-  private struct ModuleSnapshot {
+  struct ModuleSnapshot {
     let items: [MediaItem]
     let next: String?
     let query: String
@@ -328,7 +332,7 @@ struct LibraryScanObservation: Codable {
     let savedDetail: MediaItem?
     let savedReturn: SavedContentReturn?
   }
-  private var moduleHistory: [ModuleSnapshot] = []
+  var moduleHistory: [ModuleSnapshot] = []
   var moduleSessionAccess: PluginClient.SessionAccess = .stored
   @Published var focus = FocusGrid(rows: [5, 1, 4])
   @Published var detail: MediaItem? {
@@ -697,7 +701,7 @@ struct LibraryScanObservation: Codable {
   private var retiringVLC: [VLCPlaybackEngine] = []
   private var retiringMPV: [MPVPlaybackEngine] = []
   private var resumeModuleOnLoginDismiss = false
-  private var focusFirstModuleItemOnLoad = false
+  var focusFirstModuleItemOnLoad = false
   var playbackPresented: Bool { player != nil || vlcEngine != nil || mpvEngine != nil || documentationPlayerBackdrop != nil }
   var candidates: [String] { pinyin.state.candidates }
   var candidateActions: [String] {
@@ -1569,7 +1573,7 @@ struct LibraryScanObservation: Codable {
     if let selected, let location = visibleItems.firstIndex(where: { $0.id == selected }) {
       focus.select(row: offset + location / gridColumns, column: location % gridColumns)
     } else if !visibleItems.isEmpty { focus.select(row: offset, column: 0) }
-    else { focus.select(row: 1, column: libraryBrowseColumn) }
+    else { focus.select(row: offset, column: 0) }
   }
   func rebuildFocus(reset: Bool = false) {
     let position = (focus.row, focus.column)
@@ -1580,26 +1584,34 @@ struct LibraryScanObservation: Codable {
       if !watchlist.entries.isEmpty { rows.append(watchlist.entries.count) }
       rows.append(contentsOf: mediaRows.map(\.count))
       focus.rows = rows
-    case .library: focus.rows = [5, 3 + (needsSMBReconnect ? 1 : 0)] + mediaRows.map(\.count)
+    case .library:
+      let gridRows = mediaRows.map(\.count)
+      focus.rows = [navigationItemCount] + (gridRows.isEmpty ? [1] : gridRows)
     case .bilibili:
-      var rows: [Int] = [5]
-      if moduleHasToolbarRow {
-        let actionColumns: Int
-        if moduleIsStreamlined {
-          actionColumns = 1
-        } else if isRetroArchModule {
-          actionColumns = 4
+      var rows: [Int] = [navigationItemCount]
+      if hasContextSidebar {
+        let gridRows = mediaRows.map(\.count)
+        if gridRows.isEmpty && !moduleHasFooter {
+          rows.append(1)
         } else {
-          actionColumns = (bilibiliToolbarHasPrimary ? 1 : 0) + (activePlugin?.manifest.authentication == nil ? 0 : 1) + (moduleSupportsLookup ? 1 : 0)
+          rows.append(contentsOf: gridRows)
         }
-        rows.append(actionColumns)
+        if moduleHasFooter { rows.append(1) }
+      } else {
+        if moduleHasToolbarRow {
+          let actionColumns: Int
+          if moduleIsStreamlined {
+            actionColumns = 1
+          } else {
+            actionColumns = (bilibiliToolbarHasPrimary ? 1 : 0) + (activePlugin?.manifest.authentication == nil ? 0 : 1) + (moduleSupportsLookup ? 1 : 0)
+          }
+          rows.append(actionColumns)
+        }
+        rows.append(contentsOf: mediaRows.map(\.count))
+        if moduleHasFooter { rows.append(1) }
       }
-      if hasBilibiliTabs { rows.append(BilibiliChannel.allCases.count) }
-      else if hasRetroArchSystemTabs { rows.append(retroArchSystems.count) }
-      rows.append(contentsOf: mediaRows.map(\.count))
-      if moduleHasFooter { rows.append(1) }
       focus.rows = rows
-    case .extensions: focus.rows = [navigationItemCount, plugins.count + 1] + installedAppRows.map(\.count)
+    case .extensions: focus.rows = [navigationItemCount, appPlugins.count + 1] + installedAppRows.map(\.count)
     case .settings: focus.rows = [navigationItemCount] + TVSetting.groups.map(\.count)
     }
     focus.rows[0] = navigationItemCount
@@ -1819,15 +1831,15 @@ struct LibraryScanObservation: Codable {
     if section == .settings, focus.row > 0 {
       moveSettingsFocus(dx: dx, dy: dy); return
     }
+    if hasContextSidebar, dx < 0, dy == 0, focus.row >= mediaFocusOffset, focus.column == 0 {
+      openContextSidebar()
+      return
+    }
     let previousRow = focus.row
     let wasNavigation = focus.row == 0
-    if hasBilibiliTabs, wasNavigation, dy > 0 {
-      let currentIdx = BilibiliChannel.allCases.firstIndex(of: bilibiliChannel) ?? 2
-      focus.select(row: bilibiliChannelRow, column: currentIdx)
-    } else if hasRetroArchSystemTabs, wasNavigation, dy > 0 {
-      let currentIdx = retroArchSystems.firstIndex(of: retroArchSelectedSystem) ?? 0
-      focus.select(row: bilibiliChannelRow, column: currentIdx)
-    } else if (hasModuleSubnavigation || moduleIsStreamlined), !hasBilibiliTabs, !hasRetroArchSystemTabs, wasNavigation, dy > 0,
+    if hasContextSidebar, wasNavigation, dy > 0, focus.rows.indices.contains(mediaFocusOffset) {
+      focus.select(row: mediaFocusOffset, column: 0)
+    } else if !hasContextSidebar, (hasModuleSubnavigation || moduleIsStreamlined), wasNavigation, dy > 0,
       focus.rows.indices.contains(mediaFocusOffset) {
       focus.select(row: mediaFocusOffset, column: 0)
     } else {
@@ -1836,7 +1848,7 @@ struct LibraryScanObservation: Codable {
     if focus.row == 0 {
       // Enter the tab bar on the current tab, rather than on the column of a card below it.
       focusNavigation(at: wasNavigation ? focus.column : (navigationTabIndex))
-    } else if hasBilibiliTabs, focus.row == bilibiliChannelRow {
+    } else if !hasContextSidebar, hasBilibiliTabs, focus.row == bilibiliChannelRow {
       if previousRow == bilibiliChannelRow {
         selectBilibiliChannel(at: focus.column)
       } else {
@@ -1844,7 +1856,7 @@ struct LibraryScanObservation: Codable {
         let activeIdx = BilibiliChannel.allCases.firstIndex(of: bilibiliChannel) ?? 2
         focus.select(row: bilibiliChannelRow, column: activeIdx)
       }
-    } else if hasRetroArchSystemTabs, focus.row == bilibiliChannelRow {
+    } else if !hasContextSidebar, hasRetroArchSystemTabs, focus.row == bilibiliChannelRow {
       let index = previousRow == bilibiliChannelRow ? focus.column : (retroArchSystems.firstIndex(of: retroArchSelectedSystem) ?? 0)
       if retroArchSystems.indices.contains(index) { selectRetroArchSystem(retroArchSystems[index]) }
     }
@@ -1867,7 +1879,11 @@ struct LibraryScanObservation: Codable {
     let channel = BilibiliChannel.allCases[index]
     let wasSame = channel == bilibiliChannel
     bilibiliChannel = channel
-    focus.select(row: bilibiliChannelRow, column: index)
+    if hasContextSidebar {
+      focus.select(row: mediaFocusOffset, column: 0)
+    } else {
+      focus.select(row: bilibiliChannelRow, column: index)
+    }
     if channel == .search {
       modulePath = []; moduleHistory = []; detail = nil
       let query = search.isEmpty ? bilibiliLastSearch : search
@@ -1882,7 +1898,7 @@ struct LibraryScanObservation: Codable {
         loadTask?.cancel(); loading = false; moduleLoadFailure = nil; moduleNeedsLogin = false
         online = []; moduleNextPage = nil
         rebuildFocus()
-        focus.select(row: bilibiliChannelRow, column: index)
+        focus.select(row: hasContextSidebar ? mediaFocusOffset : bilibiliChannelRow, column: hasContextSidebar ? 0 : index)
         if openSearchIfEmpty { showKeyboard() }
       }
       return
@@ -1892,9 +1908,14 @@ struct LibraryScanObservation: Codable {
       modulePath = []; moduleHistory = []; search = ""; detail = nil
       loadModule()
     }
-    focus.select(row: bilibiliChannelRow, column: index)
+    if hasContextSidebar {
+      focus.select(row: mediaFocusOffset, column: 0)
+    } else {
+      focus.select(row: bilibiliChannelRow, column: index)
+    }
   }
   func navigate(_ value: Section) {
+    contextSidebarVisible = false
     nativeMedia.close()
     mediaSessionConsent = nil
     libraryBrowser.close()
@@ -1936,6 +1957,7 @@ struct LibraryScanObservation: Codable {
     rebuildFocus(reset: true)
   }
   func openModule(_ plugin: PluginRecord, initialDetail: MediaItem? = nil) {
+    contextSidebarVisible = false
     nativeMedia.close()
     if plugin.manifest.applicationLaunch != nil, initialDetail == nil {
       notice=nil
@@ -1998,6 +2020,7 @@ struct LibraryScanObservation: Codable {
 
     var input = input
     if plugin.id == "mtv.bilibili", action == "browse" { input["channel"] = bilibiliChannel.rawValue }
+    if plugin.id == "mtv.quark", action == "browse", quarkSortOrder != .nameAsc { input["sort"] = quarkSortOrder.rawValue }
     if let reference = modulePath.last?.reference { input["folder"] = reference }
     loadTask?.cancel()
     let generation = UUID()
@@ -3954,6 +3977,10 @@ struct LibraryScanObservation: Codable {
       }
       return
     }
+    if contextSidebarVisible {
+      handleContextSidebar(action)
+      return
+    }
     switch action {
     case .up: moveMainFocus(dx: 0, dy: -1)
     case .down: moveMainFocus(dx: 0, dy: 1)
@@ -4142,8 +4169,8 @@ struct LibraryScanObservation: Codable {
     }
     if section == .extensions {
       if row == 1 {
-        if col < plugins.count {
-          openModule(plugins[col])
+        if col < appPlugins.count {
+          openModule(appPlugins[col])
         } else {
           pluginManager.present()
         }
@@ -4158,7 +4185,17 @@ struct LibraryScanObservation: Codable {
       if let setting = TVSetting.visibleSetting(row: row, column: col) { performSetting(setting) }
       return
     }
-    if hasBilibiliTabs, row == bilibiliChannelRow {
+    if hasContextSidebar, mediaRows.isEmpty, row == mediaFocusOffset, !moduleHasFooter {
+      if section == .library && !hasLibrarySource {
+        presentSourceSetup()
+      } else if section == .bilibili, moduleNeedsLogin, let plugin = activePlugin, plugin.manifest.authentication != nil {
+        showLogin(plugin)
+      } else {
+        openContextSidebar()
+      }
+      return
+    }
+    if !hasContextSidebar, hasBilibiliTabs, row == bilibiliChannelRow {
       if BilibiliChannel.allCases.indices.contains(col), BilibiliChannel.allCases[col] == .search, bilibiliChannel == .search {
         showKeyboard()
       } else {
@@ -4166,11 +4203,11 @@ struct LibraryScanObservation: Codable {
       }
       return
     }
-    if hasRetroArchSystemTabs, row == bilibiliChannelRow {
+    if !hasContextSidebar, hasRetroArchSystemTabs, row == bilibiliChannelRow {
       if retroArchSystems.indices.contains(col) { selectRetroArchSystem(retroArchSystems[col]) }
       return
     }
-    if (section == .library && row == 1) || (section == .bilibili && moduleHasToolbarRow && row == moduleToolbarRow) {
+    if !hasContextSidebar && ((section == .library && row == 1) || (section == .bilibili && moduleHasToolbarRow && row == moduleToolbarRow)) {
       if moduleIsStreamlined {
         modulePrimaryAction()
         return

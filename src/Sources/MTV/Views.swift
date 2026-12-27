@@ -502,6 +502,8 @@ struct RootView: View {
                     Label(L("继续观看暂不可用：") + error, systemImage: "exclamationmark.circle")
                       .font(.system(size: 16)).foregroundStyle(.secondary)
                   }
+                } else if model.hasContextSidebar {
+                  ContextSidebarHintBar(model: model).padding(.top, 4)
                 } else if !(model.moduleIsStreamlined && model.modulePath.isEmpty && !model.hasBilibiliTabs) {
                   sectionHeading.padding(.top, model.section == .settings ? 6 : 8)
                 }
@@ -538,6 +540,7 @@ struct RootView: View {
             }
           }
         }
+        if model.contextSidebarVisible { LeftContextSidebar(model: model) }
         if model.loading {
           HStack(spacing: 10) {
             ProgressView().controlSize(.small)
@@ -1215,6 +1218,32 @@ struct RootView: View {
         }.id("row-\(row + model.mediaFocusOffset)")
       }
       }
+      if model.hasContextSidebar && model.mediaRows.isEmpty && !model.moduleHasFooter && !model.loading {
+        let selected = model.focus.row == model.mediaFocusOffset && model.focus.column == 0
+        let emptyTitle = (model.section == .library && !model.hasLibrarySource)
+          ? L("添加媒体来源")
+          : L("展开左侧菜单调整筛选或搜索")
+        let emptySymbol = (model.section == .library && !model.hasLibrarySource)
+          ? "plus.circle"
+          : "sidebar.left"
+        TVButton(
+          selected: selected,
+          action: {
+            model.focus.select(row: model.mediaFocusOffset, column: 0)
+            model.activate()
+          },
+          hover: { model.focus.select(row: model.mediaFocusOffset, column: 0) }
+        ) {
+          Label(emptyTitle, systemImage: emptySymbol)
+            .font(.system(size: 18, weight: .semibold))
+            .padding(.horizontal, 26)
+            .padding(.vertical, 16)
+            .background(.primary.opacity(0.08), in: Capsule())
+        }
+        .padding(.top, 40)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .id("row-\(model.mediaFocusOffset)")
+      }
       if model.section == .bilibili, model.moduleHasFooter {
         if let failure = model.moduleLoadFailure {
           VStack(alignment: .leading, spacing: 12) {
@@ -1326,22 +1355,22 @@ struct RootView: View {
         HStack(alignment: .firstTextBaseline) {
           Text(L("插件")).font(.system(size: 22, weight: .bold)).tracking(-0.4)
           Spacer()
-          Text(L("\(model.plugins.count) 个插件"))
+          Text(L("\(model.appPlugins.count) 个插件"))
             .font(.system(size: 15)).foregroundStyle(.secondary)
         }
         ScrollViewReader { shelf in
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 22) {
-              ForEach(Array(model.plugins.enumerated()), id: \.element.id) { index, plugin in
+              ForEach(Array(model.appPlugins.enumerated()), id: \.element.id) { index, plugin in
                 pluginCard(plugin, column: index).id("ext-plugin-\(index)")
               }
               appCard(
-                model.plugins.count, title: L("管理插件"),
+                model.appPlugins.count, title: L("管理插件"),
                 symbol: "puzzlepiece.extension", colors: [.indigo, .purple]
               ) {
-                model.focus.select(row: 1, column: model.plugins.count)
+                model.focus.select(row: 1, column: model.appPlugins.count)
                 model.activate()
-              }.id("ext-plugin-\(model.plugins.count)")
+              }.id("ext-plugin-\(model.appPlugins.count)")
             }.padding(.vertical, 8).padding(.horizontal, 6)
           }.padding(.horizontal, -6)
             .onChange(of: model.focus.column) { _, column in

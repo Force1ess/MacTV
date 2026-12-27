@@ -9,10 +9,20 @@ const plugin = {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(folder)) throw Error('无效的夸克目录编号');
       if (!Number.isInteger(page) || page < 1 || page > 2000) throw Error('目录页码超出范围');
       const size = 50;
+      /** @type {Record<string, string>} */
+      const sortMap = {
+        name_asc: 'file_type:asc,file_name:asc',
+        name_desc: 'file_type:asc,file_name:desc',
+        date_desc: 'file_type:asc,updated_at:desc',
+        size_desc: 'file_type:asc,file_size:desc',
+      };
+      const sortExpr = (typeof input.sort === 'string' && Object.prototype.hasOwnProperty.call(sortMap, input.sort))
+        ? sortMap[input.sort]
+        : 'file_type:asc,file_name:asc';
       const response = /** @type {{code: number, status: number, data?: {list?: {fid: string, file_name: string, file: boolean, category?: number, size?: number, thumbnail?: string}[]}, metadata?: {_total?: number}}} */
         (host.fetchJSON('https://drive.quark.cn/1/clouddrive/file/sort?pr=ucpro&fr=pc&pdir_fid=' +
           encodeURIComponent(folder) + '&_page=' + page + '&_size=' + size +
-          '&_fetch_total=1&fetch_all_file=1&_sort=file_type:asc,file_name:asc', {authenticated: true}));
+          '&_fetch_total=1&fetch_all_file=1&_sort=' + sortExpr, {authenticated: true}));
       if (response.code !== 0 || response.status !== 200 || !Array.isArray(response.data?.list)) {
         throw Error('夸克目录读取失败，请检查登录状态：' + response.code);
       }

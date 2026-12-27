@@ -390,29 +390,35 @@ public struct LibraryCatalog {
       let seriesPoster = ordered.lazy.compactMap { $0.localMetadata?.seriesPoster }.first(where: { $0.contains("image.tmdb.org") })
         ?? ordered.lazy.compactMap { $0.localMetadata?.seriesPoster }.first
       let seasons = Dictionary(grouping: episodes) { $0.localMetadata!.season! }
+      let sortedSeasonNumbers = seasons.keys.sorted()
+      let splitBySeason = sortedSeasonNumbers.count > 1
       var seasonCards: [MediaItem] = []
-      for season in seasons.keys.sorted() {
+      for season in sortedSeasonNumbers {
         let sorted = seasons[season]!.sorted {
           let left = $0.localMetadata!.episode!
-          let right = $1.localMetadata!.episode!
+          let right = $0.localMetadata!.episode!
           return left == right
             ? $0.id.localizedStandardCompare($1.id) == .orderedAscending : left < right
         }
         let id = seriesID + "\nseason:\(season)"
         let seasonTitle = group.seasonLabels[season] ?? (season == 0 ? "特别篇" : "第 \(season) 季")
-        seasonCards.append(
-          MediaItem(
-            id: id, title: seasonTitle,
-            subtitle: "\(sorted.count) 个视频", overview: first.localMetadata?.seriesOverview ?? "",
-            poster: seriesPoster ?? sorted.lazy.compactMap(\.poster).first, reference: id, kind: .season,
-            localMetadata: sorted.contains(where: { $0.localMetadata?.metadataReadFailed == true }) ? LocalMediaMetadata(metadataReadFailed: true) : nil,
-            metadataAttribution: first.metadataAttribution, addedAt: sorted.compactMap(\.addedAt).max())
+        let seasonSpecificPoster = sorted.lazy.compactMap { $0.localMetadata?.seriesPoster }.first(where: { $0.contains("image.tmdb.org") })
+          ?? sorted.lazy.compactMap { $0.localMetadata?.seriesPoster }.first
+          ?? seriesPoster
+          ?? sorted.lazy.compactMap(\.poster).first
+        let seasonCard = MediaItem(
+          id: id, title: seasonTitle,
+          subtitle: "\(sorted.count) 个视频", overview: first.localMetadata?.seriesOverview ?? "",
+          poster: seasonSpecificPoster, reference: id, kind: .season,
+          localMetadata: sorted.contains(where: { $0.localMetadata?.metadataReadFailed == true }) ? LocalMediaMetadata(metadataReadFailed: true) : nil,
+          metadataAttribution: first.metadataAttribution, addedAt: sorted.compactMap(\.addedAt).max()
         )
+        seasonCards.append(seasonCard)
         let enriched = sorted.map { ep -> MediaItem in
           var copy = ep
-          if copy.localMetadata?.seriesPoster == nil, let seriesPoster {
+          if copy.localMetadata?.seriesPoster == nil, let seasonSpecificPoster {
             if copy.localMetadata == nil { copy.localMetadata = LocalMediaMetadata() }
-            copy.localMetadata?.seriesPoster = seriesPoster
+            copy.localMetadata?.seriesPoster = seasonSpecificPoster
           }
           return copy
         }
@@ -424,23 +430,36 @@ public struct LibraryCatalog {
           if seen.insert(key).inserted { appendVersions(variants[key]!, key: id + ":" + key, to: &episodeCards) }
         }
         catalog.children[id] = episodeCards
+        if splitBySeason {
+          let seasonSeriesID = seriesID + "::s\(season)"
+          let seasonEpCount = Set(sorted.map { "\($0.localMetadata!.episode!):\($0.localMetadata!.episodeEnd ?? $0.localMetadata!.episode!)" }).count
+          let cardTitle = "\(title) · \(seasonTitle)"
+          catalog.root.append(
+            MediaItem(
+              id: seasonSeriesID, title: cardTitle,
+              subtitle: L("\(seasonEpCount) 集"),
+              overview: first.localMetadata?.seriesOverview ?? "选择季，浏览并播放剧集。",
+              poster: seasonSpecificPoster, reference: seasonSeriesID,
+              kind: .series,
+              localMetadata: sorted.contains(where: { $0.localMetadata?.metadataReadFailed == true }) ? LocalMediaMetadata(metadataReadFailed: true) : nil,
+              metadataAttribution: first.metadataAttribution, addedAt: sorted.compactMap(\.addedAt).max()))
+          catalog.children[seasonSeriesID] = [seasonCard]
+        }
       }
-      let episodeCount = Set(episodes.map { "\($0.localMetadata!.season!):\($0.localMetadata!.episode!):\($0.localMetadata!.episodeEnd ?? $0.localMetadata!.episode!)" }).count
-      let seasonLabel: String
-      if seasons.count == 1, let season = seasons.keys.first {
-        seasonLabel = season == 0 ? L("特别篇") : L("第 \(season) 季")
-      } else {
-        seasonLabel = L("\(seasons.count) 季")
+      if !splitBySeason {
+        let episodeCount = Set(episodes.map { "\($0.localMetadata!.season!):\($0.localMetadata!.episode!):\($0.localMetadata!.episodeEnd ?? $0.localMetadata!.episode!)" }).count
+        let season = sortedSeasonNumbers.first ?? 1
+        let seasonLabel = season == 0 ? L("特别篇") : L("第 \(season) 季")
+        catalog.root.append(
+          MediaItem(
+            id: seriesID, title: title,
+            subtitle: seasonLabel + " · " + L("\(episodeCount) 集"),
+            overview: first.localMetadata?.seriesOverview ?? "选择季，浏览并播放剧集。",
+            poster: seriesPoster ?? ordered.lazy.compactMap(\.poster).first, reference: seriesID,
+            kind: .series, localMetadata: episodes.contains(where: { $0.localMetadata?.metadataReadFailed == true }) ? LocalMediaMetadata(metadataReadFailed: true) : nil,
+            metadataAttribution: first.metadataAttribution, addedAt: episodes.compactMap(\.addedAt).max()))
+        catalog.children[seriesID] = seasonCards
       }
-      catalog.root.append(
-        MediaItem(
-          id: seriesID, title: title,
-          subtitle: seasonLabel + " · " + L("\(episodeCount) 集"),
-          overview: first.localMetadata?.seriesOverview ?? "选择季，浏览并播放剧集。",
-          poster: seriesPoster ?? ordered.lazy.compactMap(\.poster).first, reference: seriesID,
-          kind: .series, localMetadata: episodes.contains(where: { $0.localMetadata?.metadataReadFailed == true }) ? LocalMediaMetadata(metadataReadFailed: true) : nil,
-          metadataAttribution: first.metadataAttribution, addedAt: episodes.compactMap(\.addedAt).max()))
-      catalog.children[seriesID] = seasonCards
     }
     if !extras.isEmpty {
       let id = "mtv:library:extras"
