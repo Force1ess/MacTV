@@ -89,7 +89,9 @@ struct DetailSeasonGroup: Identifiable, Equatable {
     for item: MediaItem,
     catalog: LibraryCatalog,
     plugin: PluginRecord?,
-    sessionAccess: PluginClient.SessionAccess
+    sessionAccess: PluginClient.SessionAccess,
+    fallbackSiblings: [MediaItem] = [],
+    fallbackTitle: String = "播放列表"
   ) {
     loadGeneration = UUID()
     loadTask?.cancel()
@@ -139,24 +141,43 @@ struct DetailSeasonGroup: Identifiable, Equatable {
         }
         guard let self, self.loadGeneration == generation else { return }
         self.loading = false
-        guard collected.count > 1 else {
+        let siblingGroup: DetailSeasonGroup? = fallbackSiblings.count > 1
+          ? DetailSeasonGroup(id: "siblings", title: fallbackTitle, episodes: fallbackSiblings)
+          : nil
+        if collected.count > 1 {
+          let partsWithCollection = collected.map { part -> MediaItem in
+            var copy = part
+            if copy.collectionReference == nil { copy.collectionReference = collectionRef }
+            return copy
+          }
+          let partGroup = DetailSeasonGroup(id: collectionRef, title: "分 P", episodes: partsWithCollection)
+          self.headerTitle = "选集"
+          self.groups = siblingGroup != nil ? [partGroup, siblingGroup!] : [partGroup]
+          self.selectedGroupIndex = 0
+          self.focusedEpisodeIndex = partsWithCollection.firstIndex(where: {
+            $0.reference == currentRef || $0.id == item.id
+          }) ?? 0
+        } else if let siblingGroup {
+          self.headerTitle = fallbackTitle
+          self.groups = [siblingGroup]
+          self.selectedGroupIndex = 0
+          self.focusedEpisodeIndex = fallbackSiblings.firstIndex(where: {
+            $0.id == item.id || ($0.reference != nil && $0.reference == currentRef)
+          }) ?? 0
+        } else {
           self.groups = []
-          return
         }
-        let partsWithCollection = collected.map { part -> MediaItem in
-          var copy = part
-          if copy.collectionReference == nil { copy.collectionReference = collectionRef }
-          return copy
-        }
-        self.headerTitle = "选集"
-        self.groups = [DetailSeasonGroup(id: collectionRef, title: "分 P", episodes: partsWithCollection)]
-        self.selectedGroupIndex = 0
-        self.focusedEpisodeIndex = partsWithCollection.firstIndex(where: {
-          $0.reference == currentRef || $0.id == item.id
-        }) ?? 0
       } catch {
         guard let self, self.loadGeneration == generation else { return }
         self.loading = false
+        if fallbackSiblings.count > 1 {
+          self.headerTitle = fallbackTitle
+          self.groups = [DetailSeasonGroup(id: "siblings", title: fallbackTitle, episodes: fallbackSiblings)]
+          self.selectedGroupIndex = 0
+          self.focusedEpisodeIndex = fallbackSiblings.firstIndex(where: {
+            $0.id == item.id || ($0.reference != nil && $0.reference == currentRef)
+          }) ?? 0
+        }
       }
     }
   }
@@ -487,7 +508,9 @@ struct PlayerEpisodesPanel: View {
       let season = item.localMetadata?.season ?? 1
       return String(format: "S%02dE%02d", season, ep)
     }
-    if item.source == "mtv.bilibili" { return "P\(index + 1)" }
+    if shelf.groups.indices.contains(shelf.selectedGroupIndex), shelf.groups[shelf.selectedGroupIndex].title == "分 P" {
+      return "P\(index + 1)"
+    }
     return String(format: "%02d", index + 1)
   }
 
@@ -506,27 +529,36 @@ struct PlayerEpisodesPanel: View {
   }
 
   var body: some View {
-    ZStack {
-      TVPopupBackdrop()
-      VStack(alignment: .leading, spacing: 18) {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-          Label(L("选集"), systemImage: "list.bullet.rectangle")
-            .font(.system(size: 28, weight: .bold))
-          if let title = shelf.seriesItem?.title ?? model.playingItem?.title {
-            Text(title)
-              .font(.system(size: 18, weight: .medium))
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-          }
+    ZStack(alignment: .trailing) {
+      // Soft right-edge gradient scrim only — left video stays 100% unobstructed
+      LinearGradient(
+        colors: [.clear, .clear, .black.opacity(0.35), .black.opacity(0.72)],
+        startPoint: .leading,
+        endPoint: .trailing
+      )
+      .ignoresSafeArea()
+      .allowsHitTesting(false)
+
+      VStack(alignment: .leading, spacing: 14) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+          Label(LT(shelf.headerTitle), systemImage: "list.bullet.rectangle")
+            .font(.system(size: 22, weight: .bold))
           Spacer()
           Text("\(shelf.currentEpisodes.count) 项")
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(.secondary)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.62))
+        }
+
+        if let title = shelf.seriesItem?.title ?? model.playingItem?.title {
+          Text(title)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(.white.opacity(0.68))
+            .lineLimit(1)
         }
 
         if shelf.hasMultipleSeasons {
           ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
               ForEach(Array(shelf.groups.enumerated()), id: \.element.id) { idx, group in
                 let active = shelf.selectedGroupIndex == idx
                 let focused = shelf.focusedRegion == .seasons && shelf.selectedGroupIndex == idx
@@ -535,10 +567,10 @@ struct PlayerEpisodesPanel: View {
                   shelf.selectGroup(idx)
                 } label: {
                   Text(group.title)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(focused ? Color.black : Color.white.opacity(active ? 1 : 0.65))
-                    .padding(.horizontal, 18).padding(.vertical, 9)
-                    .background(focused ? Color.white : Color.white.opacity(active ? 0.18 : 0.07), in: Capsule())
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(focused ? Color.white : Color.white.opacity(active ? 0.20 : 0.08), in: Capsule())
                 }
                 .buttonStyle(.plain)
               }
@@ -548,7 +580,7 @@ struct PlayerEpisodesPanel: View {
 
         ScrollViewReader { proxy in
           ScrollView(.vertical, showsIndicators: false) {
-            LazyVStack(spacing: 10) {
+            LazyVStack(spacing: 8) {
               ForEach(Array(shelf.currentEpisodes.enumerated()), id: \.element.id) { idx, ep in
                 let selected = shelf.focusedRegion == .episodes && shelf.focusedEpisodeIndex == idx
                 let playing = isCurrent(ep)
@@ -557,35 +589,33 @@ struct PlayerEpisodesPanel: View {
                   shelf.focusedEpisodeIndex = idx
                   model.selectInPlayerEpisode(ep)
                 } label: {
-                  VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 14) {
+                  VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
                       Text(episodeBadge(ep, index: idx))
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                        .foregroundStyle(selected ? .black : (playing ? .cyan : .white.opacity(0.72)))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundStyle(selected ? .black : (playing ? .cyan : .white.opacity(0.75)))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(
-                          selected ? Color.white : Color.white.opacity(playing ? 0.18 : 0.08),
-                          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                          selected ? Color.white : Color.white.opacity(playing ? 0.18 : 0.09),
+                          in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                         )
-                      VStack(alignment: .leading, spacing: 3) {
+                      VStack(alignment: .leading, spacing: 2) {
                         Text(ep.title)
-                          .font(.system(size: 18, weight: selected || playing ? .semibold : .medium))
+                          .font(.system(size: 15, weight: selected || playing ? .semibold : .medium))
                           .foregroundStyle(.white)
                           .lineLimit(1)
                         if !ep.subtitle.isEmpty && ep.subtitle != episodeBadge(ep, index: idx) {
                           Text(ep.subtitle)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.60))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.58))
                             .lineLimit(1)
                         }
                       }
-                      Spacer()
+                      Spacer(minLength: 4)
                       if playing {
-                        Label(L("正在播放"), systemImage: "waveform")
-                          .font(.system(size: 13, weight: .semibold))
+                        Image(systemName: "waveform")
+                          .font(.system(size: 13, weight: .bold))
                           .foregroundStyle(.cyan)
-                          .padding(.horizontal, 10).padding(.vertical, 5)
-                          .background(Color.cyan.opacity(0.16), in: Capsule())
                       }
                     }
                     if let ratio = progressRatio(ep) {
@@ -594,26 +624,25 @@ struct PlayerEpisodesPanel: View {
                           Capsule().fill(.white.opacity(0.14))
                           Capsule().fill(.white.opacity(0.88)).frame(width: bar.size.width * ratio)
                         }
-                      }.frame(height: 3)
+                      }.frame(height: 2.5)
                     }
                   }
-                  .padding(.horizontal, 18).padding(.vertical, 14)
+                  .padding(.horizontal, 14).padding(.vertical, 11)
                   .background(
-                    Color.white.opacity(selected ? 0.22 : (playing ? 0.10 : 0.05)),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    Color.white.opacity(selected ? 0.22 : (playing ? 0.11 : 0.05)),
+                    in: RoundedRectangle(cornerRadius: 13, style: .continuous)
                   )
                   .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                      .strokeBorder(Color.white.opacity(selected ? 0.92 : 0), lineWidth: 2.5)
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                      .strokeBorder(Color.white.opacity(selected ? 0.92 : 0), lineWidth: 2)
                   )
                 }
                 .buttonStyle(.plain)
                 .id(ep.id)
               }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
           }
-          .frame(maxHeight: 420)
           .onAppear {
             if shelf.currentEpisodes.indices.contains(shelf.focusedEpisodeIndex) {
               proxy.scrollTo(shelf.currentEpisodes[shelf.focusedEpisodeIndex].id, anchor: .center)
@@ -621,26 +650,33 @@ struct PlayerEpisodesPanel: View {
           }
           .onChange(of: shelf.focusedEpisodeIndex) { _, idx in
             if shelf.currentEpisodes.indices.contains(idx) {
-              withAnimation(.easeInOut(duration: 0.16)) {
+              withAnimation(.easeInOut(duration: 0.15)) {
                 proxy.scrollTo(shelf.currentEpisodes[idx].id, anchor: .center)
               }
             }
           }
         }
 
-        HStack {
-          Text(shelf.hasMultipleSeasons
-            ? L("↑ ↓ 选集  ·  顶部 ← → 切季  ·  确认 立即切换  ·  返回 继续播放")
-            : L("↑ ↓ 选集  ·  确认 立即切换  ·  返回 继续播放"))
-            .font(.system(size: 14))
-            .foregroundStyle(.secondary)
-          Spacer()
-        }
+        Text(shelf.hasMultipleSeasons
+          ? L("↑ ↓ 选集 · 顶部 ← → 切组 · 确认 切换 · 返回 关闭")
+          : L("↑ ↓ 选集 · 确认 切换 · 返回 关闭"))
+          .font(.system(size: 12))
+          .foregroundStyle(.white.opacity(0.55))
+          .lineLimit(1)
       }
-      .padding(32)
-      .frame(width: 760)
-      .tvPopupSurface(radius: 28)
+      .padding(22)
+      .frame(width: 420)
+      .frame(maxHeight: .infinity)
+      .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+      .background(Color.black.opacity(0.52), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 24, style: .continuous)
+          .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+      )
+      .padding(.vertical, 24)
+      .padding(.trailing, 24)
     }
     .foregroundStyle(.white)
+    .transition(.move(edge: .trailing).combined(with: .opacity))
   }
 }

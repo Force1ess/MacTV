@@ -2133,7 +2133,9 @@ struct LibraryScanObservation: Codable {
       return
     }
     let plugin = plugins.first { $0.id == item.source }
-    detailShelf.configure(for: item, catalog: libraryCatalog, plugin: plugin, sessionAccess: moduleSessionAccess)
+    let fallbackSiblings = item.source == "local" ? [] : online.filter { !$0.isFolder && $0.kind != .photo && $0.kind != .audio && $0.source == item.source }
+    let fallbackTitle = item.source == "mtv.bilibili" ? bilibiliChannel.title : (modulePath.last?.title ?? moduleTitle)
+    detailShelf.configure(for: item, catalog: libraryCatalog, plugin: plugin, sessionAccess: moduleSessionAccess, fallbackSiblings: fallbackSiblings, fallbackTitle: fallbackTitle)
   }
   func playFromDetailShelf(_ episode: MediaItem) {
     detail = episode
