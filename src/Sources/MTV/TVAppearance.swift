@@ -6,6 +6,13 @@ enum TVAppearance: String, CaseIterable {
   case system, dark, light
   var title: String { switch self { case .system: return "跟随系统"; case .dark: return "深色"; case .light: return "浅色" } }
   var scheme: ColorScheme? { switch self { case .system: return nil; case .dark: return .dark; case .light: return .light } }
+  var nsAppearance: NSAppearance? {
+    switch self {
+    case .system: return nil
+    case .dark: return NSAppearance(named: .darkAqua)
+    case .light: return NSAppearance(named: .aqua)
+    }
+  }
 }
 
 enum TVPalette {
@@ -77,8 +84,16 @@ extension View {
 }
 
 extension AppModel {
+  func applySystemAppearance() {
+    let target = appearance.nsAppearance
+    NSApp.appearance = target
+    for window in NSApp.windows where window.identifier?.rawValue == "MTVMainWindow" {
+      window.appearance = target
+    }
+  }
   func setAppearance(_ value: TVAppearance) {
     appearance = value
+    applySystemAppearance()
     if !CommandLine.arguments.contains("--ui-smoke") { UserDefaults.standard.set(value.rawValue, forKey: "mtv.appearance") }
   }
   func setGlass(_ enabled: Bool) {

@@ -616,7 +616,10 @@ struct RootView: View {
         if let toast = model.toastMessage { toastOverlay(toast) }
         if let notice = model.notice { noticeOverlay(notice) }
         if model.nativeMedia.isPresented { NativeMediaPanel(controller:model.nativeMedia) }
-      }.foregroundStyle(.primary).preferredColorScheme(model.appearance.scheme)
+      }
+      .foregroundStyle(.primary)
+      .onAppear { model.applySystemAppearance() }
+      .onChange(of: model.appearance) { _, _ in model.applySystemAppearance() }
         .environment(\.colorScheme, model.appearance.scheme ?? systemColorScheme)
         .environment(\.tvGlassEnabled, model.glassEnabled)
         .frame(width: canvas.width, height: canvas.height)
@@ -1349,41 +1352,173 @@ struct RootView: View {
     }.id("row-\(model.bilibiliChannelRow)")
   }
 
-  var extensions: some View {
-    VStack(alignment: .leading, spacing: 34) {
-      VStack(alignment: .leading, spacing: 14) {
-        HStack(alignment: .firstTextBaseline) {
-          Text(L("插件")).font(.system(size: 22, weight: .bold)).tracking(-0.4)
-          Spacer()
-          Text(L("\(model.appPlugins.count) 个插件"))
-            .font(.system(size: 15)).foregroundStyle(.secondary)
-        }
-        ScrollViewReader { shelf in
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 22) {
-              ForEach(Array(model.appPlugins.enumerated()), id: \.element.id) { index, plugin in
-                pluginCard(plugin, column: index).id("ext-plugin-\(index)")
-              }
-              appCard(
-                model.appPlugins.count, title: L("管理插件"),
-                symbol: "puzzlepiece.extension", colors: [.indigo, .purple]
-              ) {
-                model.focus.select(row: 1, column: model.appPlugins.count)
-                model.activate()
-              }.id("ext-plugin-\(model.appPlugins.count)")
-            }.padding(.vertical, 8).padding(.horizontal, 6)
-          }.padding(.horizontal, -6)
-            .onChange(of: model.focus.column) { _, column in
-              if model.focus.row == 1 {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                  shelf.scrollTo("ext-plugin-\(column)", anchor: .center)
-                }
-              }
+  private func framelessIconTile(
+    title: String,
+    icon: NSImage?,
+    fallbackSymbol: String,
+    fallbackColors: [Color],
+    unavailable: Bool = false,
+    selected: Bool,
+    action: @escaping () -> Void,
+    hover: @escaping () -> Void
+  ) -> some View {
+    let focusRingColor: Color = Color.primary.opacity(0.90)
+    let glowColor: Color = Color.primary.opacity(selected ? 0.22 : 0)
+    return TVButton(
+      selected: selected,
+      showsFocusRing: false,
+      action: action,
+      hover: hover
+    ) {
+      VStack(spacing: 12) {
+        ZStack {
+          if let icon {
+            Image(nsImage: icon)
+              .resizable()
+              .interpolation(.high)
+              .scaledToFit()
+              .frame(width: 88, height: 88)
+          } else {
+            ZStack {
+              RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .fill(
+                  LinearGradient(
+                    colors: fallbackColors,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                  )
+                )
+              Image(systemName: fallbackSymbol)
+                .font(.system(size: 36, weight: .semibold))
+                .foregroundStyle(.white)
             }
+            .frame(width: 84, height: 84)
+          }
         }
-      }.id("row-1")
+        .frame(width: 100, height: 100)
+        .overlay(
+          RoundedRectangle(cornerRadius: 25, style: .continuous)
+            .strokeBorder(focusRingColor.opacity(selected ? 1 : 0), lineWidth: 2.5)
+        )
+        .scaleEffect(selected && !reduceMotion ? 1.10 : 1.0)
+        .shadow(color: glowColor, radius: 14)
+        .shadow(color: .black.opacity(selected ? 0.42 : 0.22), radius: selected ? 16 : 8, y: selected ? 8 : 4)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.80), value: selected)
 
-      VStack(alignment: .leading, spacing: 18) {
+        VStack(spacing: 2) {
+          Text(title)
+            .font(.system(size: 15, weight: selected ? .bold : .medium))
+            .foregroundStyle(Color.primary.opacity(selected ? 1.0 : 0.84))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .center)
+          if unavailable {
+            Text(L("开发中"))
+              .font(.system(size: 11))
+              .foregroundStyle(.secondary)
+          }
+        }
+      }
+      .padding(.vertical, 6)
+      .frame(maxWidth: .infinity)
+    }
+  }
+
+  private func pluginFramelessTile(_ plugin: PluginRecord, column: Int) -> some View {
+    let presentation = plugin.manifest.presentation
+    let tint: Color =
+      switch presentation?.tint {
+      case "pink": .pink
+      case "cyan": .cyan
+      case "blue": .blue
+      case "purple": .purple
+      default: .indigo
+      }
+    let selected = model.focus.row == 1 && model.focus.column == column
+    return framelessIconTile(
+      title: plugin.title,
+      icon: BrandIcon.image(for: plugin),
+      fallbackSymbol: presentation?.symbol ?? "puzzlepiece.extension",
+      fallbackColors: [tint, tint.opacity(0.65)],
+      unavailable: !plugin.isAvailable,
+      selected: selected,
+      action: { model.openModule(plugin) },
+      hover: { model.focus.select(row: 1, column: column) }
+    )
+  }
+
+  private var extensionsPluginSection: some View {
+    let items = model.appPlugins
+    let manageCol = items.count
+    return VStack(alignment: .leading, spacing: 14) {
+      HStack(alignment: .firstTextBaseline) {
+        Text(L("插件")).font(.system(size: 22, weight: .bold)).tracking(-0.4)
+        Spacer()
+        Text(L("\(items.count) 个插件"))
+          .font(.system(size: 15)).foregroundStyle(.secondary)
+      }
+      HStack(alignment: .top, spacing: 22) {
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, plugin in
+          pluginFramelessTile(plugin, column: index)
+        }
+        framelessIconTile(
+          title: L("管理插件"),
+          icon: nil,
+          fallbackSymbol: "puzzlepiece.extension",
+          fallbackColors: [.indigo, .purple],
+          selected: model.focus.row == 1 && model.focus.column == manageCol,
+          action: {
+            model.focus.select(row: 1, column: manageCol)
+            model.activate()
+          },
+          hover: { model.focus.select(row: 1, column: manageCol) }
+        )
+        let total = items.count + 1
+        if total < 6 {
+          ForEach(0..<(6 - total), id: \.self) { _ in
+            Color.clear.frame(maxWidth: .infinity)
+          }
+        }
+      }
+      .padding(.vertical, 6)
+    }
+    .id("row-1")
+  }
+
+  private func installedAppRowView(rowIndex: Int, apps: [InstalledMacApp]) -> some View {
+    HStack(alignment: .top, spacing: 22) {
+      ForEach(Array(apps.enumerated()), id: \.element.id) { colIndex, app in
+        let selected = model.focus.row == rowIndex + 2 && model.focus.column == colIndex
+        framelessIconTile(
+          title: app.name,
+          icon: BrandIcon.appIcon(forPath: app.path),
+          fallbackSymbol: "app.fill",
+          fallbackColors: [.gray, .secondary],
+          selected: selected,
+          action: { model.launchInstalledApp(app) },
+          hover: { model.focus.select(row: rowIndex + 2, column: colIndex) }
+        )
+        .contextMenu {
+          Button { model.launchInstalledApp(app) } label: { Label(L("打开应用"), systemImage: "play.fill") }
+          Button {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.path)])
+          } label: {
+            Label(L("在访达中显示"), systemImage: "folder")
+          }
+        }
+      }
+      if apps.count < 6 {
+        ForEach(0..<(6 - apps.count), id: \.self) { _ in
+          Color.clear.frame(maxWidth: .infinity)
+        }
+      }
+    }
+    .id("row-\(rowIndex + 2)")
+  }
+
+  var extensions: some View {
+    VStack(alignment: .leading, spacing: 30) {
+      extensionsPluginSection
+      VStack(alignment: .leading, spacing: 14) {
         HStack(alignment: .firstTextBaseline) {
           Text(L("原生应用")).font(.system(size: 22, weight: .bold)).tracking(-0.4)
           Spacer()
@@ -1394,70 +1529,9 @@ struct RootView: View {
           ContentUnavailableView(L("正在读取原生应用"), systemImage: "square.grid.2x2")
             .frame(maxWidth: .infinity, minHeight: 200)
         } else {
-          LazyVStack(alignment: .leading, spacing: 24) {
+          LazyVStack(alignment: .leading, spacing: 22) {
             ForEach(Array(model.installedAppRows.enumerated()), id: \.offset) { rowIndex, apps in
-              HStack(alignment: .top, spacing: 22) {
-                ForEach(Array(apps.enumerated()), id: \.element.id) { colIndex, app in
-                  let selected = model.focus.row == rowIndex + 2 && model.focus.column == colIndex
-                  TVButton(
-                    selected: selected,
-                    showsFocusRing: false,
-                    action: { model.launchInstalledApp(app) },
-                    hover: { model.focus.select(row: rowIndex + 2, column: colIndex) }
-                  ) {
-                    VStack(spacing: 11) {
-                      ZStack {
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                          .fill(
-                            LinearGradient(
-                              colors: [
-                                Color.white.opacity(selected ? 0.16 : 0.08),
-                                Color.white.opacity(selected ? 0.08 : 0.03)
-                              ],
-                              startPoint: .topLeading,
-                              endPoint: .bottomTrailing
-                            )
-                          )
-                        Image(nsImage: BrandIcon.appIcon(forPath: app.path))
-                          .resizable()
-                          .interpolation(.high)
-                          .scaledToFit()
-                          .frame(width: 78, height: 78)
-                          .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
-                      }
-                      .frame(height: 122)
-                      .frame(maxWidth: .infinity)
-                      .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                          .strokeBorder(Color.white.opacity(selected ? 0.94 : 0.08), lineWidth: selected ? 3 : 1)
-                      )
-                      .scaleEffect(selected && !reduceMotion ? 1.05 : 1)
-                      .shadow(color: .white.opacity(selected ? 0.16 : 0), radius: 14)
-                      .shadow(color: .black.opacity(selected ? 0.5 : 0), radius: 18, y: 8)
-                      .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: selected)
-
-                      Text(app.name)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                    }
-                    .frame(maxWidth: .infinity)
-                  }
-                  .contextMenu {
-                    Button { model.launchInstalledApp(app) } label: { Label(L("打开应用"), systemImage: "play.fill") }
-                    Button {
-                      NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.path)])
-                    } label: {
-                      Label(L("在访达中显示"), systemImage: "folder")
-                    }
-                  }
-                }
-                if apps.count < 6 {
-                  ForEach(0..<(6 - apps.count), id: \.self) { _ in
-                    Color.clear.frame(maxWidth: .infinity)
-                  }
-                }
-              }.id("row-\(rowIndex + 2)")
+              installedAppRowView(rowIndex: rowIndex, apps: apps)
             }
           }
         }

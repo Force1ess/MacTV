@@ -697,10 +697,13 @@ struct ContextSidebarHintBar: View {
 
 struct LeftContextSidebar: View {
   @ObservedObject var model: AppModel
+  @Environment(\.colorScheme) private var colorScheme
+
+  private var isDark: Bool { colorScheme == .dark }
 
   private var scrim: some View {
     LinearGradient(
-      colors: [.black.opacity(0.76), .black.opacity(0.36), .clear, .clear],
+      colors: [.black.opacity(isDark ? 0.72 : 0.34), .black.opacity(isDark ? 0.32 : 0.12), .clear, .clear],
       startPoint: .leading,
       endPoint: .trailing
     )
@@ -715,19 +718,26 @@ struct LeftContextSidebar: View {
     HStack(alignment: .firstTextBaseline, spacing: 10) {
       Image(systemName: "sidebar.left")
         .font(.system(size: 18, weight: .bold))
-        .foregroundStyle(.white.opacity(0.85))
+        .foregroundStyle(isDark ? Color.white.opacity(0.85) : Color.black.opacity(0.75))
       Text(model.contextSidebarTitle)
         .font(.system(size: 22, weight: .bold))
-        .foregroundStyle(.white)
+        .foregroundStyle(isDark ? Color.white : Color.black)
       Spacer()
     }
   }
 
   private func sidebarRow(item: ContextSidebarItem, flatIndex: Int) -> some View {
     let focused = model.contextSidebarIndex == flatIndex
-    let fgColor: Color = focused ? .black : .white.opacity(item.isActive ? 1.0 : 0.78)
-    let subColor: Color = focused ? .black.opacity(0.68) : .white.opacity(0.55)
-    let bgColor: Color = focused ? .white : Color.white.opacity(item.isActive ? 0.13 : 0.04)
+    let fgColor: Color = focused
+      ? (isDark ? .black : .white)
+      : (isDark ? .white.opacity(item.isActive ? 1.0 : 0.80) : .black.opacity(item.isActive ? 0.95 : 0.74))
+    let subColor: Color = focused
+      ? (isDark ? .black.opacity(0.68) : .white.opacity(0.78))
+      : (isDark ? .white.opacity(0.55) : .black.opacity(0.50))
+    let bgColor: Color = focused
+      ? (isDark ? .white : .black)
+      : (isDark ? Color.white.opacity(item.isActive ? 0.13 : 0.04) : Color.black.opacity(item.isActive ? 0.09 : 0.03))
+    let checkColor: Color = focused ? (isDark ? .black : .white) : (isDark ? .cyan : .accentColor)
     return Button {
       model.contextSidebarIndex = flatIndex
       item.action()
@@ -758,7 +768,7 @@ struct LeftContextSidebar: View {
         if item.isActive {
           Image(systemName: "checkmark")
             .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(focused ? Color.black : Color.cyan)
+            .foregroundStyle(checkColor)
         }
       }
       .padding(.horizontal, 14)
@@ -805,7 +815,7 @@ struct LeftContextSidebar: View {
     VStack(alignment: .leading, spacing: 6) {
       Text(section.title)
         .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(.white.opacity(0.48))
+        .foregroundStyle(isDark ? Color.white.opacity(0.48) : Color.black.opacity(0.46))
         .padding(.horizontal, 6)
       ForEach(Array(section.items.enumerated()), id: \.element.id) { localIdx, item in
         sidebarRow(item: item, flatIndex: baseOffset + localIdx)
@@ -816,12 +826,14 @@ struct LeftContextSidebar: View {
   private var footerHint: some View {
     Text(L("↑ ↓ 选择 · 确认 执行 · → 或 返回 收起"))
       .font(.system(size: 12))
-      .foregroundStyle(.white.opacity(0.52))
+      .foregroundStyle(isDark ? Color.white.opacity(0.52) : Color.black.opacity(0.48))
       .lineLimit(1)
   }
 
   var body: some View {
-    ZStack(alignment: .leading) {
+    let cardTint: Color = isDark ? Color.black.opacity(0.78) : Color.white.opacity(0.84)
+    let borderTint: Color = isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.10)
+    return ZStack(alignment: .leading) {
       scrim
       VStack(alignment: .leading, spacing: 16) {
         header
@@ -832,16 +844,15 @@ struct LeftContextSidebar: View {
       .frame(width: 320)
       .frame(maxHeight: .infinity)
       .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-      .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+      .background(cardTint, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 24, style: .continuous)
-          .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+          .strokeBorder(borderTint, lineWidth: 1)
       )
+      .shadow(color: .black.opacity(isDark ? 0.45 : 0.16), radius: 28, y: 12)
       .padding(.vertical, 24)
       .padding(.leading, 24)
     }
-    .foregroundStyle(.white)
-    .preferredColorScheme(.dark)
     .transition(.move(edge: .leading).combined(with: .opacity))
   }
 }
