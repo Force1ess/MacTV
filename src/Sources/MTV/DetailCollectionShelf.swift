@@ -538,134 +538,172 @@ struct PlayerEpisodesPanel: View {
     return CGFloat(min(1, max(0, r)))
   }
 
+  private var backdropScrim: some View {
+    LinearGradient(
+      colors: [.clear, .clear, .black.opacity(0.35), .black.opacity(0.72)],
+      startPoint: .leading,
+      endPoint: .trailing
+    )
+    .ignoresSafeArea()
+    .allowsHitTesting(false)
+  }
+
+  private var drawerHeader: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        Label(LT(shelf.headerTitle), systemImage: "list.bullet.rectangle")
+          .font(.system(size: 22, weight: .bold))
+        Spacer()
+        Text("\(shelf.currentEpisodes.count) 项")
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(.white.opacity(0.62))
+      }
+      if let title = shelf.seriesItem?.title ?? model.playingItem?.title {
+        Text(title)
+          .font(.system(size: 14, weight: .medium))
+          .foregroundStyle(.white.opacity(0.68))
+          .lineLimit(1)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var seasonTabs: some View {
+    if shelf.hasMultipleSeasons {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(Array(shelf.groups.enumerated()), id: \.element.id) { idx, group in
+            seasonTabButton(idx: idx, group: group)
+          }
+        }
+      }
+    }
+  }
+
+  private func seasonTabButton(idx: Int, group: DetailSeasonGroup) -> some View {
+    let active = shelf.selectedGroupIndex == idx
+    let focused = shelf.focusedRegion == .seasons && shelf.selectedGroupIndex == idx
+    let textColor: Color = focused ? .black : .white.opacity(active ? 1 : 0.65)
+    let fillColor: Color = focused ? .white : .white.opacity(active ? 0.20 : 0.08)
+    return Button {
+      shelf.focusedRegion = .seasons
+      shelf.selectGroup(idx)
+    } label: {
+      Text(group.title)
+        .font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(textColor)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(fillColor, in: Capsule())
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func episodeRow(idx: Int, ep: MediaItem) -> some View {
+    let selected = shelf.focusedRegion == .episodes && shelf.focusedEpisodeIndex == idx
+    let playing = isCurrent(ep)
+    let bgOpacity: Double = selected ? 0.22 : (playing ? 0.11 : 0.05)
+    let strokeOpacity: Double = selected ? 0.92 : 0
+    return Button {
+      shelf.focusedRegion = .episodes
+      shelf.focusedEpisodeIndex = idx
+      model.selectInPlayerEpisode(ep)
+    } label: {
+      VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 8) {
+            Text(primaryLine(ep, index: idx))
+              .font(.system(size: 16, weight: (selected || playing) ? .bold : .semibold))
+              .foregroundStyle(playing ? Color.cyan : Color.white)
+              .lineLimit(1)
+            Spacer(minLength: 4)
+            if playing {
+              Image(systemName: "waveform")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color.cyan)
+            }
+          }
+          MarqueeText(
+            text: secondaryFilename(ep),
+            font: .system(size: 13, weight: .regular),
+            active: selected
+          )
+          .foregroundStyle(.white.opacity(selected ? 0.85 : 0.58))
+          .frame(height: 18)
+        }
+        if let ratio = progressRatio(ep) {
+          episodeProgressBar(ratio: ratio)
+        }
+      }
+      .padding(.horizontal, 14)
+      .padding(.vertical, 11)
+      .background(
+        Color.white.opacity(bgOpacity),
+        in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 13, style: .continuous)
+          .strokeBorder(Color.white.opacity(strokeOpacity), lineWidth: 2)
+      )
+    }
+    .buttonStyle(.plain)
+    .id(ep.id)
+  }
+
+  private func episodeProgressBar(ratio: CGFloat) -> some View {
+    GeometryReader { bar in
+      ZStack(alignment: .leading) {
+        Capsule().fill(.white.opacity(0.14))
+        Capsule().fill(.white.opacity(0.88)).frame(width: bar.size.width * ratio)
+      }
+    }
+    .frame(height: 2.5)
+  }
+
+  private var episodesList: some View {
+    ScrollViewReader { proxy in
+      ScrollView(.vertical, showsIndicators: false) {
+        LazyVStack(spacing: 8) {
+          ForEach(Array(shelf.currentEpisodes.enumerated()), id: \.element.id) { idx, ep in
+            episodeRow(idx: idx, ep: ep)
+          }
+        }
+        .padding(.vertical, 2)
+      }
+      .onAppear {
+        if shelf.currentEpisodes.indices.contains(shelf.focusedEpisodeIndex) {
+          proxy.scrollTo(shelf.currentEpisodes[shelf.focusedEpisodeIndex].id, anchor: .center)
+        }
+      }
+      .onChange(of: shelf.focusedEpisodeIndex) { _, idx in
+        if shelf.currentEpisodes.indices.contains(idx) {
+          withAnimation(.easeInOut(duration: 0.15)) {
+            proxy.scrollTo(shelf.currentEpisodes[idx].id, anchor: .center)
+          }
+        }
+      }
+    }
+  }
+
+  private var footerHint: some View {
+    let hint = shelf.hasMultipleSeasons
+      ? L("↑ ↓ 选集 · 顶部 ← → 切组 · 确认 切换 · 返回 关闭")
+      : L("↑ ↓ 选集 · 确认 切换 · 返回 关闭")
+    return Text(hint)
+      .font(.system(size: 12))
+      .foregroundStyle(.white.opacity(0.55))
+      .lineLimit(1)
+  }
+
   var body: some View {
     ZStack(alignment: .trailing) {
       // Soft right-edge gradient scrim only — left video stays 100% unobstructed
-      LinearGradient(
-        colors: [.clear, .clear, .black.opacity(0.35), .black.opacity(0.72)],
-        startPoint: .leading,
-        endPoint: .trailing
-      )
-      .ignoresSafeArea()
-      .allowsHitTesting(false)
-
+      backdropScrim
       VStack(alignment: .leading, spacing: 14) {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-          Label(LT(shelf.headerTitle), systemImage: "list.bullet.rectangle")
-            .font(.system(size: 22, weight: .bold))
-          Spacer()
-          Text("\(shelf.currentEpisodes.count) 项")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.62))
-        }
-
-        if let title = shelf.seriesItem?.title ?? model.playingItem?.title {
-          Text(title)
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(.white.opacity(0.68))
-            .lineLimit(1)
-        }
-
-        if shelf.hasMultipleSeasons {
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-              ForEach(Array(shelf.groups.enumerated()), id: \.element.id) { idx, group in
-                let active = shelf.selectedGroupIndex == idx
-                let focused = shelf.focusedRegion == .seasons && shelf.selectedGroupIndex == idx
-                Button {
-                  shelf.focusedRegion = .seasons
-                  shelf.selectGroup(idx)
-                } label: {
-                  Text(group.title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(focused ? Color.black : Color.white.opacity(active ? 1 : 0.65))
-                    .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(focused ? Color.white : Color.white.opacity(active ? 0.20 : 0.08), in: Capsule())
-                }
-                .buttonStyle(.plain)
-              }
-            }
-          }
-        }
-
-        ScrollViewReader { proxy in
-          ScrollView(.vertical, showsIndicators: false) {
-            LazyVStack(spacing: 8) {
-              ForEach(Array(shelf.currentEpisodes.enumerated()), id: \.element.id) { idx, ep in
-                let selected = shelf.focusedRegion == .episodes && shelf.focusedEpisodeIndex == idx
-                let playing = isCurrent(ep)
-                Button {
-                  shelf.focusedRegion = .episodes
-                  shelf.focusedEpisodeIndex = idx
-                  model.selectInPlayerEpisode(ep)
-                } label: {
-                  VStack(alignment: .leading, spacing: 6) {
-                    VStack(alignment: .leading, spacing: 5) {
-                      HStack(spacing: 8) {
-                        Text(primaryLine(ep, index: idx))
-                          .font(.system(size: 16, weight: selected || playing ? .bold : .semibold))
-                          .foregroundStyle(playing ? .cyan : .white)
-                          .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if playing {
-                          Image(systemName: "waveform")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.cyan)
-                        }
-                      }
-                      MarqueeText(
-                        text: secondaryFilename(ep),
-                        font: .system(size: 13, weight: .regular),
-                        active: selected
-                      )
-                      .foregroundStyle(.white.opacity(selected ? 0.85 : 0.58))
-                      .frame(height: 18)
-                    }
-                    if let ratio = progressRatio(ep) {
-                      GeometryReader { bar in
-                        ZStack(alignment: .leading) {
-                          Capsule().fill(.white.opacity(0.14))
-                          Capsule().fill(.white.opacity(0.88)).frame(width: bar.size.width * ratio)
-                        }
-                      }.frame(height: 2.5)
-                    }
-                  }
-                  .padding(.horizontal, 14).padding(.vertical, 11)
-                  .background(
-                    Color.white.opacity(selected ? 0.22 : (playing ? 0.11 : 0.05)),
-                    in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-                  )
-                  .overlay(
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                      .strokeBorder(Color.white.opacity(selected ? 0.92 : 0), lineWidth: 2)
-                  )
-                }
-                .buttonStyle(.plain)
-                .id(ep.id)
-              }
-            }
-            .padding(.vertical, 2)
-          }
-          .onAppear {
-            if shelf.currentEpisodes.indices.contains(shelf.focusedEpisodeIndex) {
-              proxy.scrollTo(shelf.currentEpisodes[shelf.focusedEpisodeIndex].id, anchor: .center)
-            }
-          }
-          .onChange(of: shelf.focusedEpisodeIndex) { _, idx in
-            if shelf.currentEpisodes.indices.contains(idx) {
-              withAnimation(.easeInOut(duration: 0.15)) {
-                proxy.scrollTo(shelf.currentEpisodes[idx].id, anchor: .center)
-              }
-            }
-          }
-        }
-
-        Text(shelf.hasMultipleSeasons
-          ? L("↑ ↓ 选集 · 顶部 ← → 切组 · 确认 切换 · 返回 关闭")
-          : L("↑ ↓ 选集 · 确认 切换 · 返回 关闭"))
-          .font(.system(size: 12))
-          .foregroundStyle(.white.opacity(0.55))
-          .lineLimit(1)
+        drawerHeader
+        seasonTabs
+        episodesList
+        footerHint
       }
       .padding(22)
       .frame(width: 420)

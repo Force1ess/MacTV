@@ -1652,322 +1652,378 @@ struct KeyboardScreen: View {
     return LT(key)
   }
 
+  private var modeBadgeText: String {
+    if model.keyboardSymbols { return L("符号") }
+    if model.keyboardSecret { return L("密码输入") }
+    return model.chinese ? L("中文 · 拼音") : "English · \(model.uppercase ? "ABC" : "abc")"
+  }
+
+  private var candidateHintText: String {
+    switch model.inputBarFocus {
+    case .textField:
+      return L("← → 移动光标  ·  确认 完成  ·  返回 删除  ·  ↓ 回到键盘")
+    case .microphone:
+      return L("按确认键开始/停止听写  ·  ← 返回输入框")
+    case .phonePairing:
+      return L("按确认键打开手机配对二维码")
+    case .none:
+      return L("↑ 定位输入框 / 语音 / 手机配对")
+    }
+  }
+
+  private var phonePairingCard: some View {
+    VStack(alignment: .leading, spacing: 22) {
+      HStack(alignment: .firstTextBaseline) {
+        Label(L("手机配对输入"), systemImage: "iphone.gen3.radiowaves.left.and.right")
+          .font(.system(size: 23, weight: .bold))
+        Spacer()
+        Text(L("按返回键回到键盘"))
+          .font(.system(size: 13))
+          .foregroundStyle(.secondary)
+      }
+
+      HStack(spacing: 28) {
+        if let qr = model.phoneCompanion.qrCodeImage(size: 200) {
+          Image(nsImage: qr)
+            .interpolation(.none)
+            .resizable()
+            .frame(width: 188, height: 188)
+            .padding(12)
+            .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+
+        VStack(alignment: .leading, spacing: 14) {
+          HStack(spacing: 10) {
+            Text(L("配对码"))
+              .font(.system(size: 14))
+              .foregroundStyle(.secondary)
+            Text(model.phoneCompanion.pin)
+              .font(.system(size: 22, weight: .bold, design: .monospaced))
+              .padding(.horizontal, 14)
+              .padding(.vertical, 5)
+              .background(Color.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+          }
+
+          VStack(alignment: .leading, spacing: 4) {
+            Text(model.phoneCompanion.fixedURLString)
+              .font(.system(size: 16, weight: .semibold, design: .monospaced))
+            if let ipURL = model.phoneCompanion.backupIPURLString {
+              Text(L("备用地址：") + ipURL)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(.secondary)
+            }
+          }
+          .padding(.horizontal, 14)
+          .padding(.vertical, 10)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+          Text(L("扫码一次并添加到手机主屏幕，之后打开图标即可直接输入。"))
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+    }
+    .padding(28)
+    .frame(width: 640)
+    .fixedSize(horizontal: false, vertical: true)
+    .tvPopupSurface(radius: 26)
+  }
+
+  private var headerRow: some View {
+    HStack(alignment: .center) {
+      Text(model.keyboardTitle)
+        .font(.system(size: 22, weight: .bold))
+      Spacer()
+      Text(modeBadgeText)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 4)
+        .background(Color.primary.opacity(0.08), in: Capsule())
+    }
+  }
+
+  private var inputTextFieldBox: some View {
+    let textFocused = model.inputBarFocus == .textField
+    let strokeColor: Color = textFocused ? Color.white.opacity(0.95) : Color.primary.opacity(0.10)
+    return HStack(spacing: 10) {
+      Image(systemName: model.keyboardSecret ? "lock.fill" : "magnifyingglass")
+        .font(.system(size: 16, weight: .medium))
+        .foregroundStyle(textFocused ? .primary : .secondary)
+      ZStack(alignment: .leading) {
+        if !model.keyboardSecret {
+          SystemTextInput(model: model).id(model.keyboardSession)
+            .frame(maxWidth: .infinity)
+            .frame(height: 32)
+        } else {
+          secretTextDisplay(textFocused: textFocused)
+        }
+        if !model.keyboardSecret && model.inputText.isEmpty && model.composing.isEmpty {
+          Text(model.systemDictationActive ? L("正在听写（请用遥控器语音键说话）…") : L("请输入，或直接用手机输入"))
+            .font(.system(size: 18))
+            .foregroundStyle(model.systemDictationActive ? Color.cyan : Color.secondary)
+            .allowsHitTesting(false)
+        }
+      }
+    }
+    .padding(.horizontal, 16)
+    .frame(maxWidth: .infinity)
+    .frame(height: 50)
+    .background(
+      Color.primary.opacity(textFocused ? 0.14 : 0.08),
+      in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 13, style: .continuous)
+        .strokeBorder(strokeColor, lineWidth: textFocused ? 2 : 1)
+    )
+    .contentShape(Rectangle())
+    .onTapGesture {
+      model.candidateFocus = false
+      model.inputBarFocus = .textField
+      model.inputCursorOffset = model.inputText.count
+    }
+  }
+
+  private func secretTextDisplay(textFocused: Bool) -> some View {
+    HStack(spacing: 0) {
+      if model.inputText.isEmpty {
+        if textFocused { Rectangle().fill(accent).frame(width: 2, height: 22) }
+        Text(L("请输入")).foregroundStyle(.secondary)
+      } else {
+        Text(textBeforeCursor)
+        if textFocused { Rectangle().fill(accent).frame(width: 2, height: 22).padding(.horizontal, 1) }
+        Text(textAfterCursor)
+      }
+      Spacer(minLength: 0)
+    }
+    .font(.system(size: 21, weight: .medium))
+    .lineLimit(1)
+  }
+
+  private var micInputButton: some View {
+    let micFocused = model.inputBarFocus == .microphone
+    let iconColor: Color = model.systemDictationActive
+      ? .red
+      : (micFocused ? Color(nsColor: .textBackgroundColor) : .primary)
+    let textColor: Color = micFocused ? Color(nsColor: .textBackgroundColor) : .primary
+    let bgColor: Color = micFocused ? Color.primary : Color.primary.opacity(0.11)
+    return TVButton(
+      selected: micFocused,
+      showsFocusRing: false,
+      action: { model.requestSystemDictation() },
+      hover: {
+        model.candidateFocus = false
+        model.inputBarFocus = .microphone
+      }
+    ) {
+      HStack(spacing: 6) {
+        Image(systemName: model.systemDictationActive ? "stop.circle.fill" : "mic.fill")
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(iconColor)
+        Text(model.systemDictationActive ? L("停止") : L("语音"))
+          .font(.system(size: 14, weight: .semibold))
+      }
+      .foregroundStyle(textColor)
+      .padding(.horizontal, 15)
+      .frame(height: 50)
+      .background(bgColor, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+    }
+  }
+
+  private var phonePairingButton: some View {
+    let pairFocused = model.inputBarFocus == .phonePairing
+    let textColor: Color = pairFocused ? Color(nsColor: .textBackgroundColor) : .primary
+    let bgColor: Color = pairFocused ? Color.primary : Color.primary.opacity(0.11)
+    return TVButton(
+      selected: pairFocused,
+      showsFocusRing: false,
+      action: {
+        _ = model.stopSystemDictationIfActive()
+        model.phonePairingTabVisible = true
+      },
+      hover: {
+        model.candidateFocus = false
+        model.inputBarFocus = .phonePairing
+      }
+    ) {
+      HStack(spacing: 6) {
+        Image(systemName: "qrcode").font(.system(size: 15, weight: .semibold))
+        Text(L("手机配对")).font(.system(size: 14, weight: .semibold))
+      }
+      .foregroundStyle(textColor)
+      .padding(.horizontal, 15)
+      .frame(height: 50)
+      .background(bgColor, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+    }
+  }
+
+  private var inputBarRow: some View {
+    HStack(spacing: 8) {
+      inputTextFieldBox
+      if !model.keyboardSecret {
+        micInputButton
+      }
+      phonePairingButton
+    }
+    .frame(width: contentWidth)
+  }
+
+  private func candidateButton(index: Int, candidate: String) -> some View {
+    let candSelected = model.inputBarFocus == .none && model.candidateFocus && model.candidateIndex == index
+    let textColor: Color = candSelected ? Color(nsColor: .textBackgroundColor) : .primary
+    let bgColor: Color = candSelected ? Color.primary : Color.primary.opacity(0.08)
+    let label = index < model.candidates.count ? candidate : LT(candidate)
+    return TVButton(
+      selected: candSelected,
+      showsFocusRing: false,
+      action: {
+        model.inputBarFocus = .none
+        model.candidateIndex = index
+        model.commitCandidate()
+      },
+      hover: {
+        model.inputBarFocus = .none
+        model.candidateFocus = true
+        model.candidateIndex = index
+      }
+    ) {
+      Text(label)
+        .font(.system(size: 16, weight: candSelected ? .bold : .medium))
+        .foregroundStyle(textColor)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(bgColor, in: Capsule())
+    }
+    .id(index)
+  }
+
+  private var candidateShelf: some View {
+    ScrollViewReader { shelf in
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          if !model.composing.isEmpty {
+            Text(model.composing)
+              .font(.system(size: 15, weight: .bold))
+              .foregroundStyle(accent)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
+              .background(accent.opacity(0.14), in: Capsule())
+          }
+          ForEach(Array(model.candidateActions.enumerated()), id: \.offset) { index, candidate in
+            candidateButton(index: index, candidate: candidate)
+          }
+          if model.candidates.isEmpty {
+            Text(candidateHintText)
+              .font(.system(size: 12.5))
+              .foregroundStyle(.secondary)
+          }
+        }
+      }
+      .frame(width: contentWidth, height: 34)
+      .onChange(of: model.candidateIndex) { _, index in
+        withAnimation(.easeInOut(duration: 0.15)) { shelf.scrollTo(index, anchor: .center) }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func keyCapContent(key: String, isBottom: Bool, keySelected: Bool) -> some View {
+    if key == "退格" {
+      Image(systemName: "delete.left.fill").font(.system(size: 18, weight: .medium))
+    } else if key == "大小写" {
+      Image(systemName: model.uppercase ? "shift.fill" : "shift").font(.system(size: 17, weight: .semibold))
+    } else if key == "空格" {
+      Text(L("空格")).font(.system(size: 15, weight: keySelected ? .bold : .medium))
+    } else if key == "完成" {
+      HStack(spacing: 5) {
+        Image(systemName: "checkmark").font(.system(size: 14, weight: .bold))
+        Text(L("完成")).font(.system(size: 16, weight: .bold))
+      }
+    } else {
+      Text(keyLabel(key))
+        .font(.system(size: isBottom ? 15 : 20, weight: keySelected ? .bold : .medium))
+    }
+  }
+
+  private func keyButton(row: Int, col: Int, key: String, keysCount: Int, isBottom: Bool) -> some View {
+    let keySelected = model.inputBarFocus == .none && !model.candidateFocus
+      && model.keyboardFocus.row == row && model.keyboardFocus.column == col
+    let isDone = isBottom && key == "完成"
+    let w: CGFloat = isBottom
+      ? actionKeyWidth(for: key, rowCount: keysCount)
+      : (keysCount > 10 ? floor((contentWidth - CGFloat(keysCount - 1) * keyGap) / CGFloat(keysCount)) : charKeyWidth)
+    let fgColor: Color = keySelected
+      ? Color(nsColor: .textBackgroundColor)
+      : (isDone ? Color.white : .primary)
+    let bgColor: Color = keySelected
+      ? Color.primary
+      : (isDone ? accent.opacity(0.88) : Color.primary.opacity(isBottom ? 0.13 : 0.085))
+    return TVButton(
+      selected: keySelected,
+      showsFocusRing: false,
+      action: {
+        model.inputBarFocus = .none
+        model.pressKey(key)
+      },
+      hover: {
+        model.inputBarFocus = .none
+        model.candidateFocus = false
+        model.keyboardFocus.select(row: row, column: col)
+      }
+    ) {
+      keyCapContent(key: key, isBottom: isBottom, keySelected: keySelected)
+        .foregroundStyle(fgColor)
+        .frame(width: w, height: keyHeight)
+        .background(bgColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(Color.white.opacity(keySelected ? 0 : 0.07), lineWidth: 0.5)
+        )
+        .scaleEffect(keySelected ? 1.05 : 1)
+        .shadow(color: .black.opacity(keySelected ? 0.35 : 0), radius: 10, y: 4)
+        .animation(.spring(response: 0.2, dampingFraction: 0.82), value: keySelected)
+    }
+  }
+
+  private var keyGrid: some View {
+    VStack(spacing: keyGap) {
+      ForEach(Array(model.keyboardRows.enumerated()), id: \.offset) { row, keys in
+        let isBottom = row == model.keyboardRows.count - 1
+        HStack(spacing: keyGap) {
+          ForEach(Array(keys.enumerated()), id: \.offset) { col, key in
+            keyButton(row: row, col: col, key: key, keysCount: keys.count, isBottom: isBottom)
+          }
+        }
+        .frame(width: contentWidth, alignment: .center)
+      }
+    }
+  }
+
+  private var keyboardCard: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      headerRow
+      inputBarRow
+      candidateShelf
+      keyGrid
+    }
+    .padding(28)
+    .frame(width: contentWidth + 56)
+    .fixedSize(horizontal: false, vertical: true)
+    .tvPopupSurface(radius: 26)
+  }
+
   var body: some View {
     ZStack {
       TVPopupBackdrop()
       if model.phonePairingTabVisible {
-        VStack(alignment: .leading, spacing: 22) {
-          HStack(alignment: .firstTextBaseline) {
-            Label(L("手机配对输入"), systemImage: "iphone.gen3.radiowaves.left.and.right")
-              .font(.system(size: 23, weight: .bold))
-            Spacer()
-            Text(L("按返回键回到键盘"))
-              .font(.system(size: 13))
-              .foregroundStyle(.secondary)
-          }
-
-          HStack(spacing: 28) {
-            if let qr = model.phoneCompanion.qrCodeImage(size: 200) {
-              Image(nsImage: qr)
-                .interpolation(.none)
-                .resizable()
-                .frame(width: 188, height: 188)
-                .padding(12)
-                .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            }
-
-            VStack(alignment: .leading, spacing: 14) {
-              HStack(spacing: 10) {
-                Text(L("配对码"))
-                  .font(.system(size: 14))
-                  .foregroundStyle(.secondary)
-                Text(model.phoneCompanion.pin)
-                  .font(.system(size: 22, weight: .bold, design: .monospaced))
-                  .padding(.horizontal, 14).padding(.vertical, 5)
-                  .background(Color.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-              }
-
-              VStack(alignment: .leading, spacing: 4) {
-                Text(model.phoneCompanion.fixedURLString)
-                  .font(.system(size: 16, weight: .semibold, design: .monospaced))
-                if let ipURL = model.phoneCompanion.backupIPURLString {
-                  Text(L("备用地址：") + ipURL)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                }
-              }
-              .padding(.horizontal, 14).padding(.vertical, 10)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-              Text(L("扫码一次并添加到手机主屏幕，之后打开图标即可直接输入。"))
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-          }
-        }
-        .padding(28)
-        .frame(width: 640)
-        .fixedSize(horizontal: false, vertical: true)
-        .tvPopupSurface(radius: 26)
+        phonePairingCard
       } else {
-        VStack(alignment: .leading, spacing: 14) {
-          // 1. Minimal Header
-          HStack(alignment: .center) {
-            Text(model.keyboardTitle)
-              .font(.system(size: 22, weight: .bold))
-            Spacer()
-            Text(
-              model.keyboardSymbols
-                ? L("符号")
-                : (model.keyboardSecret
-                  ? L("密码输入")
-                  : (model.chinese ? L("中文 · 拼音") : "English · \(model.uppercase ? "ABC" : "abc")"))
-            )
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 11).padding(.vertical, 4)
-            .background(Color.primary.opacity(0.08), in: Capsule())
-          }
-
-          // 2. Unified Input Row (exact 704px width matching the keyboard below!)
-          HStack(spacing: 8) {
-            let textFocused = model.inputBarFocus == .textField
-            HStack(spacing: 10) {
-              Image(systemName: model.keyboardSecret ? "lock.fill" : "magnifyingglass")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(textFocused ? .primary : .secondary)
-              ZStack(alignment: .leading) {
-                if !model.keyboardSecret {
-                  SystemTextInput(model: model).id(model.keyboardSession)
-                    .frame(maxWidth: .infinity).frame(height: 32)
-                } else {
-                  HStack(spacing: 0) {
-                    if model.inputText.isEmpty {
-                      if textFocused { Rectangle().fill(accent).frame(width: 2, height: 22) }
-                      Text(L("请输入")).foregroundStyle(.secondary)
-                    } else {
-                      Text(textBeforeCursor)
-                      if textFocused { Rectangle().fill(accent).frame(width: 2, height: 22).padding(.horizontal, 1) }
-                      Text(textAfterCursor)
-                    }
-                    Spacer(minLength: 0)
-                  }
-                  .font(.system(size: 21, weight: .medium))
-                  .lineLimit(1)
-                }
-                if !model.keyboardSecret && model.inputText.isEmpty && model.composing.isEmpty {
-                  Text(model.systemDictationActive ? L("正在听写（请用遥控器语音键说话）…") : L("请输入，或直接用手机输入"))
-                    .font(.system(size: 18))
-                    .foregroundStyle(model.systemDictationActive ? .cyan : .secondary)
-                    .allowsHitTesting(false)
-                }
-              }
-            }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .background(
-              Color.primary.opacity(textFocused ? 0.14 : 0.08),
-              in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(textFocused ? Color.white.opacity(0.95) : Color.primary.opacity(0.10), lineWidth: textFocused ? 2 : 1)
-            )
-            .contentShape(Rectangle())
-            .onTapGesture {
-              model.candidateFocus = false
-              model.inputBarFocus = .textField
-              model.inputCursorOffset = model.inputText.count
-            }
-
-            if !model.keyboardSecret {
-              let micFocused = model.inputBarFocus == .microphone
-              TVButton(
-                selected: micFocused,
-                showsFocusRing: false,
-                action: { model.requestSystemDictation() },
-                hover: {
-                  model.candidateFocus = false
-                  model.inputBarFocus = .microphone
-                }
-              ) {
-                HStack(spacing: 6) {
-                  Image(systemName: model.systemDictationActive ? "stop.circle.fill" : "mic.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(model.systemDictationActive ? .red : (micFocused ? Color(nsColor: .textBackgroundColor) : .primary))
-                  Text(model.systemDictationActive ? L("停止") : L("语音"))
-                    .font(.system(size: 14, weight: .semibold))
-                }
-                .foregroundStyle(micFocused ? Color(nsColor: .textBackgroundColor) : .primary)
-                .padding(.horizontal, 15).frame(height: 50)
-                .background(
-                  micFocused ? Color.primary : Color.primary.opacity(0.11),
-                  in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-                )
-              }
-            }
-
-            let pairFocused = model.inputBarFocus == .phonePairing
-            TVButton(
-              selected: pairFocused,
-              showsFocusRing: false,
-              action: {
-                _ = model.stopSystemDictationIfActive()
-                model.phonePairingTabVisible = true
-              },
-              hover: {
-                model.candidateFocus = false
-                model.inputBarFocus = .phonePairing
-              }
-            ) {
-              HStack(spacing: 6) {
-                Image(systemName: "qrcode").font(.system(size: 15, weight: .semibold))
-                Text(L("手机配对")).font(.system(size: 14, weight: .semibold))
-              }
-              .foregroundStyle(pairFocused ? Color(nsColor: .textBackgroundColor) : .primary)
-              .padding(.horizontal, 15).frame(height: 50)
-              .background(
-                pairFocused ? Color.primary : Color.primary.opacity(0.11),
-                in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-              )
-            }
-          }
-          .frame(width: contentWidth)
-
-          // 3. Pinyin Candidate Shelf (only takes minimal clean height)
-          ScrollViewReader { shelf in
-            ScrollView(.horizontal, showsIndicators: false) {
-              HStack(spacing: 8) {
-                if !model.composing.isEmpty {
-                  Text(model.composing)
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(accent.opacity(0.14), in: Capsule())
-                }
-                ForEach(Array(model.candidateActions.enumerated()), id: \.offset) { index, candidate in
-                  let candSelected = model.inputBarFocus == .none && model.candidateFocus && model.candidateIndex == index
-                  TVButton(
-                    selected: candSelected,
-                    showsFocusRing: false,
-                    action: {
-                      model.inputBarFocus = .none
-                      model.candidateIndex = index
-                      model.commitCandidate()
-                    },
-                    hover: {
-                      model.inputBarFocus = .none
-                      model.candidateFocus = true
-                      model.candidateIndex = index
-                    }
-                  ) {
-                    Text(index < model.candidates.count ? candidate : LT(candidate))
-                      .font(.system(size: 16, weight: candSelected ? .bold : .medium))
-                      .foregroundStyle(candSelected ? Color(nsColor: .textBackgroundColor) : .primary)
-                      .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                      .padding(.horizontal, 12).padding(.vertical, 6)
-                      .background(
-                        candSelected ? Color.primary : Color.primary.opacity(0.08),
-                        in: Capsule()
-                      )
-                  }.id(index)
-                }
-                if model.candidates.isEmpty {
-                  Text(
-                    model.inputBarFocus == .textField
-                      ? L("← → 移动光标  ·  确认 完成  ·  返回 删除  ·  ↓ 回到键盘")
-                      : (model.inputBarFocus == .microphone
-                        ? L("按确认键开始/停止听写  ·  ← 返回输入框")
-                        : (model.inputBarFocus == .phonePairing
-                          ? L("按确认键打开手机配对二维码")
-                          : L("↑ 定位输入框 / 语音 / 手机配对")))
-                  )
-                  .font(.system(size: 12.5))
-                  .foregroundStyle(.secondary)
-                }
-              }
-            }
-            .frame(width: contentWidth, height: 34)
-            .onChange(of: model.candidateIndex) { _, index in
-              withAnimation(.easeInOut(duration: 0.15)) { shelf.scrollTo(index, anchor: .center) }
-            }
-          }
-
-          // 4. Refined Apple-TV-Style Centered QWERTY Keyboard (Uniform Keys, Proportional Bottom Bar)
-          VStack(spacing: keyGap) {
-            ForEach(Array(model.keyboardRows.enumerated()), id: \.offset) { row, keys in
-              let isBottom = row == model.keyboardRows.count - 1
-              HStack(spacing: keyGap) {
-                ForEach(Array(keys.enumerated()), id: \.offset) { col, key in
-                  let keySelected = model.inputBarFocus == .none && !model.candidateFocus
-                    && model.keyboardFocus.row == row && model.keyboardFocus.column == col
-                  let isDone = isBottom && key == "完成"
-                  let w: CGFloat = isBottom
-                    ? actionKeyWidth(for: key, rowCount: keys.count)
-                    : (keys.count > 10 ? floor((contentWidth - CGFloat(keys.count - 1) * keyGap) / CGFloat(keys.count)) : charKeyWidth)
-                  TVButton(
-                    selected: keySelected,
-                    showsFocusRing: false,
-                    action: {
-                      model.inputBarFocus = .none
-                      model.pressKey(key)
-                    },
-                    hover: {
-                      model.inputBarFocus = .none
-                      model.candidateFocus = false
-                      model.keyboardFocus.select(row: row, column: col)
-                    }
-                  ) {
-                    Group {
-                      if key == "退格" {
-                        Image(systemName: "delete.left.fill").font(.system(size: 18, weight: .medium))
-                      } else if key == "大小写" {
-                        Image(systemName: model.uppercase ? "shift.fill" : "shift").font(.system(size: 17, weight: .semibold))
-                      } else if key == "空格" {
-                        Text(L("空格")).font(.system(size: 15, weight: keySelected ? .bold : .medium))
-                      } else if key == "完成" {
-                        HStack(spacing: 5) {
-                          Image(systemName: "checkmark").font(.system(size: 14, weight: .bold))
-                          Text(L("完成")).font(.system(size: 16, weight: .bold))
-                        }
-                      } else {
-                        Text(keyLabel(key))
-                          .font(.system(size: isBottom ? 15 : 20, weight: keySelected ? .bold : .medium))
-                      }
-                    }
-                    .foregroundStyle(
-                      keySelected
-                        ? Color(nsColor: .textBackgroundColor)
-                        : (isDone ? Color.white : .primary)
-                    )
-                    .frame(width: w, height: keyHeight)
-                    .background(
-                      keySelected
-                        ? Color.primary
-                        : (isDone ? accent.opacity(0.88) : Color.primary.opacity(isBottom ? 0.13 : 0.085)),
-                      in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
-                    .overlay(
-                      RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.white.opacity(keySelected ? 0 : 0.07), lineWidth: 0.5)
-                    )
-                    .scaleEffect(keySelected ? 1.05 : 1)
-                    .shadow(color: .black.opacity(keySelected ? 0.35 : 0), radius: 10, y: 4)
-                    .animation(.spring(response: 0.2, dampingFraction: 0.82), value: keySelected)
-                  }
-                }
-              }
-              .frame(width: contentWidth, alignment: .center)
-            }
-          }
-        }
-        .padding(28)
-        .frame(width: contentWidth + 56)
-        .fixedSize(horizontal: false, vertical: true)
-        .tvPopupSurface(radius: 26)
+        keyboardCard
       }
     }
   }
