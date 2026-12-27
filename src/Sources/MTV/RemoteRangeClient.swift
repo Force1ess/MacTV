@@ -80,9 +80,19 @@ final class RemoteRangeClient: NSObject, @unchecked Sendable {
     output.onTermination = { @Sendable reason in if case .cancelled = reason { producer.cancel() } }
     return OrderedRangePump.Read(chunks: stream.stream, cancel: { producer.cancel() })
   }
+  private struct RetryableRangeError: Error {
+    let underlying: Error
+  }
+  private final class ByteCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var total = 0
+    func add(_ n: Int) { lock.lock(); total += n; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return total }
+  }
   func fetch(offset: Int64, count: Int, progress: (@Sendable (Data) -> Void)? = nil) async throws -> RemoteRangeChunk {
     guard policy.permits(policy.url) else { throw MTVError.message("媒体会话已失效或超出授权范围") }
-    let range = try HTTPByteRange(offset: offset, count: count, maximumCount: progress == nil ? 1_048_576 : HTTPByteRange.maximumStreamingCount)
+    let maximumCount = progress == nil ? 1_048_576 : HTTPByteRange.maximumStreamingCount
+    _ = try HTTPByteRange(offset: offset, count: count, maximumCount: maximumCount)
     if let cached = try await cachedPrefix(offset: offset, count: count) {
       try Task.checkCancellation()
       progress?(cached.data)
@@ -92,6 +102,50 @@ final class RemoteRangeClient: NSObject, @unchecked Sendable {
       try Task.checkCancellation()
       return RemoteRangeChunk(data: cached.data + tail.data, totalLength: tail.totalLength)
     }
+    let backoffsMS: [UInt64] = [350, 900, 1800]
+    var currentOffset = offset
+    var remaining = count
+    var collected = Data()
+    var knownTotal: Int64?
+    var retryIndex = 0
+    while true {
+      try Task.checkCancellation()
+      let delivered = ByteCounter()
+      let range = try HTTPByteRange(offset: currentOffset, count: remaining, maximumCount: maximumCount)
+      let wrappedProgress: (@Sendable (Data) -> Void)? = progress.map { emit in
+        { @Sendable chunk in
+          delivered.add(chunk.count)
+          emit(chunk)
+        }
+      }
+      do {
+        let chunk = try await fetchOnce(range: range, progress: wrappedProgress)
+        if let knownTotal, chunk.totalLength != knownTotal {
+          throw MTVError.message("分片资源身份已改变")
+        }
+        knownTotal = chunk.totalLength
+        if progress == nil { collected.append(chunk.data) }
+        return RemoteRangeChunk(data: progress == nil ? collected : chunk.data, totalLength: chunk.totalLength)
+      } catch let retryable as RetryableRangeError {
+        let sent = delivered.value
+        if sent > 0 {
+          currentOffset += Int64(sent)
+          remaining -= sent
+          retryIndex = 0
+          if remaining <= 0, let knownTotal {
+            return RemoteRangeChunk(data: collected, totalLength: knownTotal)
+          }
+        }
+        guard retryIndex < backoffsMS.count, !Task.isCancelled else {
+          throw retryable.underlying
+        }
+        let delay = backoffsMS[retryIndex]
+        retryIndex += 1
+        try await Task.sleep(for: .milliseconds(delay))
+      }
+    }
+  }
+  private func fetchOnce(range: HTTPByteRange, progress: (@Sendable (Data) -> Void)?) async throws -> RemoteRangeChunk {
     let cancellation = Cancellation()
     return try await withTaskCancellationHandler(operation: {
       try Task.checkCancellation()
@@ -143,6 +197,9 @@ final class RemoteRangeClient: NSObject, @unchecked Sendable {
     guard let job = jobs[task.taskIdentifier] else { completion(.cancel); return }
     do {
       guard let response = response as? HTTPURLResponse, let url = response.url, policy.permits(url) else { throw MTVError.message("分片响应域名越界") }
+      if [408, 429, 500, 502, 503, 504].contains(response.statusCode) {
+        throw RetryableRangeError(underlying: MTVError.message("媒体分片服务暂时繁忙（HTTP \(response.statusCode)）"))
+      }
       let info = try HTTPRangeResponse(status: response.statusCode, contentRange: response.value(forHTTPHeaderField: "Content-Range"),
         contentLength: response.value(forHTTPHeaderField: "Content-Length"), encoding: response.value(forHTTPHeaderField: "Content-Encoding"), requested: job.range)
       let incoming = HTTPResourceVersion(etag: response.value(forHTTPHeaderField: "ETag"), lastModified: response.value(forHTTPHeaderField: "Last-Modified"), responseDate: response.value(forHTTPHeaderField: "Date"))
@@ -161,9 +218,26 @@ final class RemoteRangeClient: NSObject, @unchecked Sendable {
   }
   private func complete(_ task: URLSessionTask, error: Error?) {
     guard let job = jobs[task.taskIdentifier] else { return }
-    guard error == nil, let info = job.info, job.data.count == info.count,
-      (length == nil || length == info.totalLength), !version.conflicts(with: job.version, confirmedIfRange: job.condition) else {
-      finish(task.taskIdentifier, error: MTVError.message("分片读取未完成或资源已改变")); return
+    if let error {
+      if let urlError = error as? URLError, urlError.code == .cancelled {
+        finish(task.taskIdentifier, error: CancellationError()); return
+      }
+      if let progress = job.progress, job.progressSent < job.data.count {
+        progress(job.data.subdata(in: job.progressSent..<job.data.count)); job.progressSent = job.data.count
+      }
+      finish(task.taskIdentifier, error: RetryableRangeError(underlying: MTVError.message("分片读取未完成或资源已改变")), preservePrefix: true); return
+    }
+    guard let info = job.info else {
+      finish(task.taskIdentifier, error: RetryableRangeError(underlying: MTVError.message("分片读取未完成或资源已改变")), preservePrefix: true); return
+    }
+    guard (length == nil || length == info.totalLength), !version.conflicts(with: job.version, confirmedIfRange: job.condition) else {
+      finish(task.taskIdentifier, error: MTVError.message("分片资源身份已改变")); return
+    }
+    guard job.data.count == info.count else {
+      if let progress = job.progress, job.progressSent < job.data.count {
+        progress(job.data.subdata(in: job.progressSent..<job.data.count)); job.progressSent = job.data.count
+      }
+      finish(task.taskIdentifier, error: RetryableRangeError(underlying: MTVError.message("分片读取未完成或资源已改变")), preservePrefix: true); return
     }
     length = info.totalLength; version = version.merging(job.version)
     if let progress = job.progress, job.progressSent < job.data.count {
@@ -174,10 +248,10 @@ final class RemoteRangeClient: NSObject, @unchecked Sendable {
     transport.unregister(task.taskIdentifier)
     job.continuation.resume(returning: RemoteRangeChunk(data: job.data, totalLength: info.totalLength))
   }
-  private func finish(_ id: Int, error: Error) {
+  private func finish(_ id: Int, error: Error, preservePrefix: Bool = false) {
     guard let job = jobs.removeValue(forKey: id) else { return }
     record(job,success:false)
-    prefix = nil
+    if !preservePrefix { prefix = nil }
     transport.unregister(id)
     job.task.cancel(); job.continuation.resume(throwing: error)
   }
@@ -194,7 +268,7 @@ final class RemoteRangeClient: NSObject, @unchecked Sendable {
       configuration.urlCache=nil; configuration.httpCookieStorage=nil; configuration.httpShouldSetCookies=false
       configuration.urlCredentialStorage=nil; configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
       if !useSystemProxy { configuration.connectionProxyDictionary=[:] }
-      configuration.timeoutIntervalForRequest=12; configuration.timeoutIntervalForResource=20
+      configuration.timeoutIntervalForRequest=15; configuration.timeoutIntervalForResource=45
       let operations=OperationQueue(); operations.maxConcurrentOperationCount=1
       return URLSession(configuration:configuration,delegate:self,delegateQueue:operations)
     }()

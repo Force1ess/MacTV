@@ -2,8 +2,8 @@ import MTVCore
 import SwiftUI
 
 enum TVSetting: Int, CaseIterable {
-  case sources, addFolder, nas, scan, engine, audio, metadata, fullscreen, accounts, history, plugins, about, appearance, navigation, information, loudness, phoneCompanion
-  var title: String { LT(["影片来源", "添加文件夹", "连接 NAS", "更新影片库", "播放器", "声音输出", "影片识别", "全屏显示", "账号登录", "观看记录", "应用与插件", "使用引导", "外观", "顶部导航", "关于 MacTV", "响度均衡", "手机遥控与输入"][rawValue]) }
+  case sources, addFolder, nas, scan, engine, audio, metadata, fullscreen, accounts, history, plugins, about, appearance, navigation, information, loudness, phoneCompanion, wifi, bluetooth
+  var title: String { LT(["影片来源", "添加文件夹", "连接 NAS", "更新影片库", "播放器", "声音输出", "影片识别", "全屏显示", "账号登录", "观看记录", "应用与插件", "使用引导", "外观", "顶部导航", "关于 MacTV", "响度均衡", "手机遥控与输入", "Wi-Fi 网络", "蓝牙设备"][rawValue]) }
   var subtitle: String { LT([
     "管理影片文件夹与 NAS",
     "添加本地或外置硬盘文件夹",
@@ -21,13 +21,15 @@ enum TVSetting: Int, CaseIterable {
     "自定义顶部导航栏入口",
     "版本、数据来源与开源许可",
     "增强电影人声与动态平衡",
-    "固定局域网地址输入搜索与遥控"
+    "固定局域网地址输入搜索与遥控",
+    "连接、切换或断开无线网络",
+    "添加、连接与断开蓝牙设备"
   ][rawValue]) }
-  var symbol: String { ["rectangle.stack", "folder.badge.plus", "externaldrive.connected.to.line.below", "arrow.clockwise", "play.rectangle", "speaker.wave.2", "sparkles", "arrow.up.left.and.arrow.down.right", "person.crop.circle", "clock", "square.grid.2x2", "questionmark.circle", "circle.lefthalf.filled", "rectangle.topthird.inset.filled", "info.circle", "waveform.path", "iphone.gen3.radiowaves.left.and.right"][rawValue] }
+  var symbol: String { ["rectangle.stack", "folder.badge.plus", "externaldrive.connected.to.line.below", "arrow.clockwise", "play.rectangle", "speaker.wave.2", "sparkles", "arrow.up.left.and.arrow.down.right", "person.crop.circle", "clock", "square.grid.2x2", "questionmark.circle", "circle.lefthalf.filled", "rectangle.topthird.inset.filled", "info.circle", "waveform.path", "iphone.gen3.radiowaves.left.and.right", "wifi", "dot.radiowaves.left.and.right"][rawValue] }
   static let groupTitles = ["影音控制", "通用设置", "应用设置"]
   static let groups: [[Self]] = [
     [.sources, .scan, .audio, .loudness],
-    [.phoneCompanion, .appearance, .fullscreen, .about, .information],
+    [.wifi, .bluetooth, .phoneCompanion, .appearance, .fullscreen, .about, .information],
     [.accounts, .plugins, .navigation],
   ]
   var row: Int { Self.groups.firstIndex { $0.contains(self) }.map { $0 + 1 } ?? 1 }
@@ -94,6 +96,8 @@ struct TVSettings: View {
     case .audio: return L("选择")
     case .loudness: return model.loudnessEqualization ? L("开启") : L("关闭")
     case .phoneCompanion: return model.phoneCompanion.running ? ":\(PhoneCompanionService.fixedPort)" : L("未启动")
+    case .wifi: return model.wifi.summaryText
+    case .bluetooth: return model.bluetooth.summaryText
     default: return ""
     }
   }

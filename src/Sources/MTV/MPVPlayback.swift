@@ -55,7 +55,7 @@ private actor MPVWorker {
     let object:[String:Any]=["basis":"click","handleCreationMS":offset,"events":events,"lastErrorCode":mtv_mpv_playback_error(player)]
     return (try? JSONSerialization.data(withJSONObject:object,options:[.sortedKeys])).map { String(decoding:$0,as:UTF8.self) } ?? "{}"
   }
-  func begin(url: URL, ownedLoopbackURL: URL?, position: Double, rate: Float, volume: Float, fullscreen: Bool, output: AudioOutputDevice?, paused: Bool, benchmarkStart: Double?, loudnessEqualization: Bool, automaticSubtitles: Bool) throws {
+  func begin(url: URL, ownedLoopbackURL: URL?, position: Double, rate: Float, volume: Float, fullscreen: Bool, geometry: String, output: AudioOutputDevice?, paused: Bool, benchmarkStart: Double?, loudnessEqualization: Bool, automaticSubtitles: Bool) throws {
     initialSubtitleSelected = !automaticSubtitles
     let ownedNetwork = url == ownedLoopbackURL && url.scheme == "http" && url.host == "127.0.0.1"
       && url.port.map { $0 >= 1024 } == true && url.path.hasPrefix("/original/") && url.query == nil
@@ -69,7 +69,7 @@ private actor MPVWorker {
     var options = ["config":"no", "load-scripts":"no", "ytdl":"no", "access-references":"no", "sub-auto":"no", "audio-file-auto":"no", "vo":"gpu-next", "gpu-api":"vulkan",
       "gpu-context":"macvk", "hwdec":"auto-safe", "osc":"no", "osd-level":"0", "idle":"yes", "force-window":"immediate",
       "input-default-bindings":"no", "input-vo-keyboard":"no", "input-cursor":"no", "save-position-on-quit":"no", "terminal":"no",
-      "resume-playback":"no", "title":AppBrand.name, "border":"no", "geometry":"1280x720", "sid":"auto",
+      "resume-playback":"no", "title":AppBrand.name, "border":"no", "geometry":geometry, "sid":"auto",
       "slang":SubtitlePreference.playerLanguages, "subs-with-matching-audio":"yes", "subs-fallback":"yes",
       "alang":"", "aid":"auto", "fullscreen":fullscreen ? "yes":"no", "start":String(position), "speed":String(rate),
       "volume":String((AudioOutputHardware.audibleTest ? min(volume, 0.1) : volume) * 100),
@@ -175,6 +175,8 @@ private actor MPVWorker {
   nonisolated static var root: URL { Bundle.main.resourceURL!.appendingPathComponent("MPVNativeEngine") }
   nonisolated static var isAvailable: Bool { FileManager.default.fileExists(atPath:root.appendingPathComponent("lib/libmpv.2.dylib").path) }
   private static var activeToken: UUID?
+  private static var lastDesiredFullscreen = false
+  private static var pendingShutdown: Task<Void, Never>?
   private let token = UUID(), worker = MPVWorker()
   private var work: Task<Void,Never>?, shutdownWork: Task<Void,Never>?
   private weak var window: NSWindow?, mainWindow: NSWindow?
@@ -186,10 +188,22 @@ private actor MPVWorker {
   @Published private(set) var subtitleError: String?
   var onUpdate: ((MPVPlaybackStats)->Void)?, onError: ((String)->Void)?, onClose: (()->Void)?
   func start(url: URL, position: Double, rate: Float, volume: Float, model: AppModel, initiallyPaused: Bool = false, initialSubtitle: PreparedLocalSubtitle? = nil, ownedLoopbackURL: URL? = nil) {
+    let priorShutdown = Self.pendingShutdown
+    let hadActiveSession = Self.activeToken != nil
     Self.activeToken = token
     mainWindow = NSApp.windows.first { $0.identifier?.rawValue == "MTVMainWindow" && type(of:$0) == NSWindow.self }
-    let previous = Set(NSApp.windows.map(ObjectIdentifier.init))
+    let activeWindowFullscreen = NSApp.windows.contains {
+      $0.identifier?.rawValue == "MTVMainWindow" && $0.styleMask.contains(.fullScreen)
+    }
     let fullscreen = mainWindow?.styleMask.contains(.fullScreen) == true
+      || activeWindowFullscreen
+      || (hadActiveSession && Self.lastDesiredFullscreen)
+    Self.lastDesiredFullscreen = fullscreen
+    let targetScreen = mainWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first
+    let screenFrame = targetScreen?.frame ?? NSRect(x: 0, y: 0, width: 1280, height: 720)
+    let initialGeometry = fullscreen
+      ? "\(max(1280, Int(screenFrame.width.rounded())))x\(max(720, Int(screenFrame.height.rounded())))"
+      : "1280x720"
     let output: AudioOutputDevice?
     do { output = try AudioOutputHardware.resolve() }
     catch { onError?(error.localizedDescription); return }
@@ -200,7 +214,17 @@ private actor MPVWorker {
     work = Task { [weak self] in
       guard let self else { return }
       do {
-        try await worker.begin(url:url,ownedLoopbackURL:ownedLoopbackURL,position:position,rate:rate,volume:volume,fullscreen:fullscreen,output:output,paused:initiallyPaused,benchmarkStart:benchmarkStart,loudnessEqualization:model.loudnessEqualization,automaticSubtitles:!model.hasUserSubtitleChoice)
+        if let priorShutdown {
+          await priorShutdown.value
+          if fullscreen {
+            // Let macOS finish tearing down the previous fullscreen Space before opening the next MPV window.
+            try? await Task.sleep(for: .milliseconds(180))
+          }
+        }
+        try Task.checkCancellation()
+        guard !stopped else { return }
+        let previous = Set(NSApp.windows.map(ObjectIdentifier.init))
+        try await worker.begin(url:url,ownedLoopbackURL:ownedLoopbackURL,position:position,rate:rate,volume:volume,fullscreen:fullscreen,geometry:initialGeometry,output:output,paused:initiallyPaused,benchmarkStart:benchmarkStart,loudnessEqualization:model.loudnessEqualization,automaticSubtitles:!model.hasUserSubtitleChoice)
         for _ in 0..<150 {
           try Task.checkCancellation()
           if let found = NSApp.windows.first(where: { !previous.contains(ObjectIdentifier($0)) && $0.title == AppBrand.name }) {
@@ -214,6 +238,10 @@ private actor MPVWorker {
             }
             mainWindow?.orderOut(nil)
             found.makeKeyAndOrderFront(nil)
+            if fullscreen, !found.styleMask.contains(.fullScreen) {
+              found.setFrame(screenFrame, display: true)
+              try? await worker.set("fullscreen", "yes")
+            }
             break
           }
           try await Task.sleep(for:.milliseconds(50))
@@ -222,11 +250,23 @@ private actor MPVWorker {
         var subtitleLoaded = initialSubtitle == nil
         let openingStarted = ProcessInfo.processInfo.systemUptime
         var mediaOpened = false
+        var fullscreenReassertAttempts = 0
         while !Task.isCancelled,!stopped {
           let value = try await worker.stats()
           if value.duration > 0 { mediaOpened = true }
           if !mediaOpened, ProcessInfo.processInfo.systemUptime - openingStarted > 15 {
             throw MTVError.message("The player could not open this media stream in time.")
+          }
+          if fullscreen, fullscreenReassertAttempts < 3, let found = window,
+            !found.styleMask.contains(.fullScreen),
+            ProcessInfo.processInfo.systemUptime - openingStarted > Double(fullscreenReassertAttempts + 1) * 0.6,
+            found.frame.width < screenFrame.width * 0.9 || found.frame.height < screenFrame.height * 0.9 {
+            fullscreenReassertAttempts += 1
+            found.setFrame(screenFrame, display: true)
+            try? await worker.set("fullscreen", "yes")
+            if fullscreenReassertAttempts >= 2, !found.styleMask.contains(.fullScreen) {
+              found.toggleFullScreen(nil)
+            }
           }
           if !subtitleLoaded, value.duration > 0, value.vo == "gpu-next", let initialSubtitle {
             do { _ = try await loadSubtitle(initialSubtitle) }
@@ -285,14 +325,17 @@ private actor MPVWorker {
     guard !stopped else { return }; stopped = true; work?.cancel(); work = nil
     if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }; windowObserver = nil
     overlay?.removeFromSuperview(); overlay = nil
-    shutdownWork = Task {
+    let shutdown = Task {
       await worker.shutdown()
       subtitle = nil; externalSubtitleID = nil
       if Self.activeToken == token {
         Self.activeToken = nil
+        Self.lastDesiredFullscreen = false
         mainWindow?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true)
       }
     }
+    shutdownWork = shutdown
+    Self.pendingShutdown = shutdown
   }
   func waitUntilStopped() async { stop(); await shutdownWork?.value }
 }

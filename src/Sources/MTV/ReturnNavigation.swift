@@ -20,6 +20,8 @@ extension AppModel {
     if videoPresentation.isPresented { videoPresentation.close(); return true }
     if navigationCustomizationVisible { navigationCustomizationVisible = false; return true }
     if phoneCompanion.isPanelPresented { phoneCompanion.isPanelPresented = false; return true }
+    if bluetooth.isPresented { bluetooth.close(); return true }
+    if wifi.isPresented { wifi.close(); return true }
     if appearanceVisible { appearanceVisible = false; return true }
     if libraryBrowser.isPresented { libraryBrowser.close(); return true }
     if audioOutputVisible { audioOutputVisible = false; return true }

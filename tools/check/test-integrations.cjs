@@ -351,6 +351,10 @@ assert.equal(new URL(paged.requests[0]).searchParams.get('pn'), '2');
 assert.deepEqual(paged.result.items.map(item => item.id), [watchLaterVideos[20].bvid]);
 assert.equal(paged.result.next, undefined);
 checks.watchLaterUsesAccountAndPreservesOrderAcrossPages = true;
+const searchTabBrowse = invoke('bilibili', 'browse', {channel: 'search'}, []);
+assert.deepEqual(searchTabBrowse.result.items, []);
+assert.equal(searchTabBrowse.result.requiresLogin, undefined);
+checks.bilibiliSearchTabBrowseReturnsEmptyWithoutLogin = true;
 
 const cdnRanking = invoke('bilibili', 'resolve', {reference: 'BVtest'}, [
   {code: 0, data: {cid: 101, pages: [{cid: 101, page: 1, part: 'P1'}]}},

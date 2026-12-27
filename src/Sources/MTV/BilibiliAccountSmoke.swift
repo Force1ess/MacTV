@@ -9,7 +9,7 @@ extension UISmoke {
       guard let session = try PluginSessionStore().load(pluginID: plugin.id) else { throw MTVError.message("未保存B站登录，请在应用账号中扫码登录") }
       try session.validate(for: plugin.manifest)
       checks["bilibiliOwnSavedSessionLoadsWithoutPrompt"] = true
-      for channel in BilibiliChannel.allCases {
+      for channel in BilibiliChannel.allCases where channel != .search {
         do {
           let data = try await PluginClient.execute(plugin, action: "browse", input: ["channel": channel.rawValue], sessionAccess: .stored)
           let page = try JSONDecoder().decode(PluginPage.self, from: data)

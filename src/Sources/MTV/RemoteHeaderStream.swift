@@ -80,7 +80,7 @@ private final class HeaderResourceLoader: NSObject, AVAssetResourceLoaderDelegat
     configuration.urlCache = nil; configuration.httpCookieStorage = nil
     configuration.httpShouldSetCookies = false; configuration.urlCredentialStorage = nil
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-    configuration.timeoutIntervalForRequest = 15; configuration.timeoutIntervalForResource = 30
+    configuration.timeoutIntervalForRequest = 15; configuration.timeoutIntervalForResource = 45
     configuration.httpMaximumConnectionsPerHost = 4
     let delegate = HeaderSessionDelegate(owner: self)
     let operations = OperationQueue(); operations.maxConcurrentOperationCount = 1; operations.underlyingQueue = queue
@@ -99,6 +99,7 @@ private final class HeaderResourceLoader: NSObject, AVAssetResourceLoaderDelegat
     var body = Data()
     var received = 0
     var redirects = 0
+    var retryCount = 0
     var timing: RangeTiming?
     init(_ request: AVAssetResourceLoadingRequest) throws {
       self.request = request
@@ -287,7 +288,24 @@ private final class HeaderResourceLoader: NSObject, AVAssetResourceLoaderDelegat
     if pooled { HeaderSharedTransport.shared.unregister(task.taskIdentifier) }
     job.timing?.ended=job.timing?.elapsed()
     job.task = nil
-    guard error == nil, let info = job.response, let contentType = job.responseType, job.received == info.count else {
+    let transientDrop = error != nil || job.response == nil || (job.response.map { job.received < $0.count } ?? false)
+    if transientDrop {
+      if let urlError = error as? URLError, urlError.code == .cancelled {
+        finish(job, error: error); return
+      }
+      if !closed, !job.request.isCancelled, jobs[ObjectIdentifier(job.request)] === job, job.retryCount < 3 {
+        let backoffs = [0.35, 0.9, 1.8]
+        let delay = backoffs[min(job.retryCount, backoffs.count - 1)]
+        job.retryCount += 1
+        queue.asyncAfter(deadline: .now() + delay) { [weak self, weak job] in
+          guard let self, let job, !self.closed, self.jobs[ObjectIdentifier(job.request)] === job else { return }
+          self.next(job)
+        }
+        return
+      }
+      finish(job, error: MTVError.message("媒体分段读取失败或未完整返回")); return
+    }
+    guard let info = job.response, let contentType = job.responseType, job.received == info.count else {
       finish(job, error: MTVError.message("媒体分段读取失败或未完整返回")); return
     }
     // Another in-flight range may have completed after these response headers arrived.
@@ -295,6 +313,7 @@ private final class HeaderResourceLoader: NSObject, AVAssetResourceLoaderDelegat
       !version.conflicts(with: job.responseVersion, confirmedIfRange: job.sentIfRange) else {
       finish(job, error: MTVError.message("并发媒体响应的版本或长度不一致，请重新打开")); return
     }
+    job.retryCount = 0
     length = info.totalLength; type = contentType
     completedRanges += 1
     version = version.merging(job.responseVersion)
@@ -332,7 +351,7 @@ private final class HeaderSharedTransport: NSObject, URLSessionDataDelegate, @un
     let config=URLSessionConfiguration.ephemeral
     config.urlCache=nil;config.httpCookieStorage=nil;config.httpShouldSetCookies=false;config.urlCredentialStorage=nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    config.timeoutIntervalForRequest=15;config.timeoutIntervalForResource=30;config.httpMaximumConnectionsPerHost=4
+    config.timeoutIntervalForRequest=15;config.timeoutIntervalForResource=45;config.httpMaximumConnectionsPerHost=4
     let operations=OperationQueue();operations.maxConcurrentOperationCount=1
     return URLSession(configuration:config,delegate:self,delegateQueue:operations)
   }()

@@ -127,7 +127,7 @@ const plugin = {
       throw Error('不支持的登录步骤');
     }
     const channel = input.channel || 'popular';
-    if (!['popular', 'ranking', 'home', 'dynamic', 'favorites', 'watchLater'].includes(channel)) throw Error('未知的内容栏目');
+    if (!['popular', 'ranking', 'home', 'dynamic', 'favorites', 'watchLater', 'search'].includes(channel)) throw Error('未知的内容栏目');
     const cursor = action === 'browse' && channel === 'dynamic' && /^dyn:[0-9]{1,40}$/.test(input.page || '') ? (input.page || '').slice(4) : '';
     const page = Number(cursor ? '1' : input.page || '1');
     if (!Number.isInteger(page) || page < 1 || page > 50) throw Error('页码超出允许范围');
@@ -256,6 +256,7 @@ function videoCard(v) {
 }
 /** @param {string} channel @param {number} page @param {string} cursor @returns {MTVPage} */
 function channelPage(channel, page, cursor) {
+  if (channel === 'search') return {items: []};
   if (channel === 'home' || channel === 'ranking') {
     const url = channel === 'home'
       ? 'https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?fresh_type=3&ps=20&fresh_idx=' + page + '&fresh_idx_1h=' + page + '&feed_version=V8&homepage_ver=1&y_num=4&last_y_num=4'
@@ -385,7 +386,7 @@ function mediaURL(track) {
     const match = url.match(/^https:\/\/((?:[a-zA-Z0-9-]+\.)*(?:bilivideo\.com|bilivideo\.cn|akamaized\.net|edge\.mountaintoys\.cn))(?::(?:443|4483|8082))?\//);
     if (!match) continue;
     const host = match[1].toLowerCase();
-    const rank = host.includes('mirrorhw') ? 3 : (host.includes('.mcdn.') || host.endsWith('edge.mountaintoys.cn')) ? 2 : 1;
+    const rank = host.includes('mirrorhw') ? 3 : (host.includes('.mcdn.') || host.includes('.szbdyd.') || host.endsWith('edge.mountaintoys.cn')) ? 2 : 1;
     if (rank < bestRank) {
       best = url;
       bestRank = rank;

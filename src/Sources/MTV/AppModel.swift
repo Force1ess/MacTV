@@ -23,7 +23,7 @@ enum InputAction {
 }
 
 enum TextEntryTarget: Hashable {
-  case search, overviewSearch, smbAddress, smbUsername, smbPassword, metadataQuery, metadataToken, localPath, pluginPath, pluginSourceURL, pluginSourceReference, moduleReference
+  case search, overviewSearch, smbAddress, smbUsername, smbPassword, metadataQuery, metadataToken, localPath, pluginPath, pluginSourceURL, pluginSourceReference, moduleReference, wifiPassword
 }
 
 struct LibraryScanObservation: Codable {
@@ -230,6 +230,15 @@ struct LibraryScanObservation: Codable {
   let information = AboutMacTV()
   private var informationSubscription: AnyCancellable?
   let phoneCompanion = PhoneCompanionService()
+  let bluetooth = BluetoothController()
+  let wifi = WiFiController()
+  let detailShelf = DetailCollectionShelf()
+  private var bluetoothSubscription: AnyCancellable?
+  private var wifiSubscription: AnyCancellable?
+  private var detailShelfSubscription: AnyCancellable?
+  private var pendingWiFiSSID: String?
+  private var lastRemoteStreamRecoveryAt: Double = 0
+  private var lastRemoteStreamRecoveryID: String?
   @Published var setupGuideVisible = false
   @Published var mediaSessionConsent: MediaSessionConsent?
   @Published var mediaSessionConsentSelection = 1
@@ -280,6 +289,7 @@ struct LibraryScanObservation: Codable {
   @Published var pluginIssues: [String] = []
   @Published var activePlugin: PluginRecord?
   @Published var bilibiliChannel: BilibiliChannel = .home
+  private var bilibiliLastSearch = ""
   var hasBilibiliTabs: Bool { section == .bilibili && activePlugin?.id == "mtv.bilibili" }
   var isRetroArchModule: Bool { section == .bilibili && activePlugin?.id == "mtv.retroarch" }
   var retroArchSystems: [String] { [""] + retroArchSnapshot.systems }
@@ -314,7 +324,17 @@ struct LibraryScanObservation: Codable {
   private var moduleHistory: [ModuleSnapshot] = []
   var moduleSessionAccess: PluginClient.SessionAccess = .stored
   @Published var focus = FocusGrid(rows: [5, 1, 4])
-  @Published var detail: MediaItem?
+  @Published var detail: MediaItem? {
+    didSet {
+      if let item = detail {
+        if oldValue?.id != item.id || oldValue?.reference != item.reference {
+          syncOrConfigureDetailShelf(for: item)
+        }
+      } else {
+        detailShelf.reset()
+      }
+    }
+  }
   @Published var detailAction = 0
   @Published var notice: String?
   @Published private var foregroundLoading = false
@@ -347,7 +367,7 @@ struct LibraryScanObservation: Codable {
     get { textEntryTarget == .search ? search : keyboardDraft }
     set { if textEntryTarget == .search { search = newValue } else { keyboardDraft = newValue } }
   }
-  var keyboardSecret: Bool { textEntryTarget == .smbPassword || textEntryTarget == .metadataToken }
+  var keyboardSecret: Bool { textEntryTarget == .smbPassword || textEntryTarget == .metadataToken || textEntryTarget == .wifiPassword }
   var keyboardRows: [[String]] {
     let content = keyboardSymbols ? KeyboardLayout.symbols : Array(KeyboardLayout.rows.dropLast())
     return content + [
@@ -371,6 +391,7 @@ struct LibraryScanObservation: Codable {
     case .pluginSourceURL: return L("Git Repository URL")
     case .pluginSourceReference: return L("Git Branch or Tag")
     case .moduleReference: return L("打开视频编号或链接")
+    case .wifiPassword: return pendingWiFiSSID.map { L("Wi-Fi 密码 · \($0)") } ?? L("Wi-Fi 密码")
     }
   }
   @Published var keyboardFocus = FocusGrid(rows: KeyboardLayout.rows.map(\.count))
@@ -592,8 +613,15 @@ struct LibraryScanObservation: Codable {
   }
   var moduleSupportsSearch: Bool { activePlugin?.manifest.capabilities.contains("search") == true }
   var moduleSupportsLookup: Bool { activePlugin?.manifest.capabilities.contains("lookup") == true }
-  var moduleLookupColumn: Int { hasBilibiliTabs || activePlugin?.manifest.authentication == nil ? 1 : 2 }
-  var moduleAccountColumn: Int { hasBilibiliTabs && moduleSupportsLookup ? 2 : 1 }
+  var bilibiliToolbarHasPrimary: Bool { !hasBilibiliTabs || !modulePath.isEmpty }
+  var moduleLookupColumn: Int {
+    if hasBilibiliTabs { return bilibiliToolbarHasPrimary ? 1 : 0 }
+    return activePlugin?.manifest.authentication == nil ? 1 : 2
+  }
+  var moduleAccountColumn: Int {
+    if hasBilibiliTabs { return (bilibiliToolbarHasPrimary ? 1 : 0) + (moduleSupportsLookup ? 1 : 0) }
+    return 1
+  }
   var moduleLocationTitle: String {
     ([moduleTitle] + modulePath.map(\.title)).joined(separator: "  ›  ")
   }
@@ -921,6 +949,14 @@ struct LibraryScanObservation: Codable {
     continueWatching.onOpen = { [weak self] entry in self?.openSavedContent(entry.context, shelf: .history) }
     watchlistSubscription = watchlist.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     itemActionsSubscription = itemActions.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    bluetoothSubscription = bluetooth.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    wifiSubscription = wifi.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    detailShelfSubscription = detailShelf.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    wifi.onRequestPassword = { [weak self] ssid in self?.showWiFiPasswordEntry(ssid: ssid) }
+    if !CommandLine.arguments.contains("--ui-smoke") {
+      bluetooth.refreshSummary()
+      wifi.refreshSummary()
+    }
     watchlist.onUpdate = { [weak self] previous in self?.watchlistDidUpdate(previous) }
     watchlist.onOpen = { [weak self] context in self?.openSavedContent(context, shelf: .watchlist) }
     if !CommandLine.arguments.contains("--ui-smoke") {
@@ -1394,7 +1430,7 @@ struct LibraryScanObservation: Codable {
     case .library: focus.rows = [5, 3 + (needsSMBReconnect ? 1 : 0)] + mediaRows.map(\.count)
     case .bilibili:
       var rows: [Int] = [5]
-      let actionColumns: Int = isRetroArchModule ? 4 : ((activePlugin?.manifest.authentication == nil ? 1 : 2) + (moduleSupportsLookup ? 1 : 0))
+      let actionColumns: Int = isRetroArchModule ? 4 : ((bilibiliToolbarHasPrimary ? 1 : 0) + (activePlugin?.manifest.authentication == nil ? 0 : 1) + (moduleSupportsLookup ? 1 : 0))
       rows.append(actionColumns)
       if hasBilibiliTabs { rows.append(BilibiliChannel.allCases.count) }
       else if hasRetroArchSystemTabs { rows.append(retroArchSystems.count) }
@@ -1623,8 +1659,12 @@ struct LibraryScanObservation: Codable {
     }
     let previousRow = focus.row
     let wasNavigation = focus.row == 0
-    if (hasBilibiliTabs || hasRetroArchSystemTabs), wasNavigation, dy > 0 {
-      focus.select(row: bilibiliChannelRow, column: 0)
+    if hasBilibiliTabs, wasNavigation, dy > 0 {
+      let currentIdx = BilibiliChannel.allCases.firstIndex(of: bilibiliChannel) ?? 2
+      focus.select(row: bilibiliChannelRow, column: currentIdx)
+    } else if hasRetroArchSystemTabs, wasNavigation, dy > 0 {
+      let currentIdx = retroArchSystems.firstIndex(of: retroArchSelectedSystem) ?? 0
+      focus.select(row: bilibiliChannelRow, column: currentIdx)
     } else if hasModuleSubnavigation, !hasBilibiliTabs, !hasRetroArchSystemTabs, wasNavigation, dy > 0,
       focus.rows.indices.contains(mediaFocusOffset) {
       focus.select(row: mediaFocusOffset, column: 0)
@@ -1635,8 +1675,13 @@ struct LibraryScanObservation: Codable {
       // Enter the tab bar on the current tab, rather than on the column of a card below it.
       focusNavigation(at: wasNavigation ? focus.column : (navigationTabIndex))
     } else if hasBilibiliTabs, focus.row == bilibiliChannelRow {
-      let index = previousRow == bilibiliChannelRow ? focus.column : (BilibiliChannel.allCases.firstIndex(of: bilibiliChannel) ?? 2)
-      selectBilibiliChannel(at: index)
+      if previousRow == bilibiliChannelRow {
+        selectBilibiliChannel(at: focus.column)
+      } else {
+        // Vertical movement onto the channel bar restores focus to the active channel without wiping search or reloading.
+        let activeIdx = BilibiliChannel.allCases.firstIndex(of: bilibiliChannel) ?? 2
+        focus.select(row: bilibiliChannelRow, column: activeIdx)
+      }
     } else if hasRetroArchSystemTabs, focus.row == bilibiliChannelRow {
       let index = previousRow == bilibiliChannelRow ? focus.column : (retroArchSystems.firstIndex(of: retroArchSelectedSystem) ?? 0)
       if retroArchSystems.indices.contains(index) { selectRetroArchSystem(retroArchSystems[index]) }
@@ -1655,11 +1700,32 @@ struct LibraryScanObservation: Codable {
     guard section == .bilibili, !foregroundLoading, moduleLoadFailure == nil, let page = moduleNextPage else { return }
     loadModule(action: search.isEmpty ? "browse" : "search", input: ["query": search, "page": page], append: true)
   }
-  func selectBilibiliChannel(at index: Int) {
+  func selectBilibiliChannel(at index: Int, openSearchIfEmpty: Bool = false) {
     guard hasBilibiliTabs, BilibiliChannel.allCases.indices.contains(index) else { return }
     let channel = BilibiliChannel.allCases[index]
-    let reload = channel != bilibiliChannel || !modulePath.isEmpty || !search.isEmpty
+    let wasSame = channel == bilibiliChannel
     bilibiliChannel = channel
+    focus.select(row: bilibiliChannelRow, column: index)
+    if channel == .search {
+      modulePath = []; moduleHistory = []; detail = nil
+      let query = search.isEmpty ? bilibiliLastSearch : search
+      if !query.isEmpty {
+        let needsReload = !wasSame || online.isEmpty || search != query
+        search = query
+        bilibiliLastSearch = query
+        if needsReload {
+          loadModule(action: "search", input: ["query": query])
+        }
+      } else {
+        loadTask?.cancel(); loading = false; moduleLoadFailure = nil; moduleNeedsLogin = false
+        online = []; moduleNextPage = nil
+        rebuildFocus()
+        focus.select(row: bilibiliChannelRow, column: index)
+        if openSearchIfEmpty { showKeyboard() }
+      }
+      return
+    }
+    let reload = !wasSame || !modulePath.isEmpty || !search.isEmpty
     if reload {
       modulePath = []; moduleHistory = []; search = ""; detail = nil
       loadModule()
@@ -1920,6 +1986,26 @@ struct LibraryScanObservation: Codable {
   func activateCard(_ item: MediaItem) {
     if item.source == "mtv.retroarch" { launchRetroArchGame(item); return }
     if item.kind == .photo || item.kind == .audio { openNativeMedia(item); return }
+    let isSmoke = CommandLine.arguments.contains("--ui-smoke")
+    if !isSmoke {
+      if item.isLibraryCollection {
+        if let target = DetailCollectionShelf.preferredEpisode(for: item, catalog: libraryCatalog, resumeStore: resumeStore) {
+          detailAction = 0
+          detail = target
+          return
+        }
+      }
+      if item.source == "local" && !item.isFolder {
+        detailAction = 0
+        detail = item
+        return
+      }
+      if item.source == "mtv.bilibili" && !item.isFolder {
+        detailAction = 0
+        detail = item
+        return
+      }
+    }
     if var episode = libraryCatalog.singlePlayableEpisode(of: item) {
       episode.title = item.title
       episode.poster = episode.poster ?? item.poster
@@ -1929,6 +2015,23 @@ struct LibraryScanObservation: Codable {
     }
     if item.isFolder || item.isLibraryCollection { selectContent(item) }
     else { detail = nil; play(item) }
+  }
+  private func syncOrConfigureDetailShelf(for item: MediaItem) {
+    let alreadyInShelf = detailShelf.groups.contains { group in
+      group.episodes.contains { $0.id == item.id || ($0.reference != nil && $0.reference == item.reference) }
+    }
+    if alreadyInShelf {
+      detailShelf.syncCurrentItem(item)
+      return
+    }
+    let plugin = plugins.first { $0.id == item.source }
+    detailShelf.configure(for: item, catalog: libraryCatalog, plugin: plugin, sessionAccess: moduleSessionAccess)
+  }
+  func playFromDetailShelf(_ episode: MediaItem) {
+    detail = episode
+    detailAction = 0
+    detailShelf.focusedRegion = .actions
+    play(episode)
   }
   func selectContent(_ item: MediaItem) {
     let previousSavedReturn = savedContentReturn
@@ -2791,6 +2894,18 @@ struct LibraryScanObservation: Codable {
     keyboardFocus = FocusGrid(rows: keyboardRows.map(\.count))
     keyboardVisible = true
   }
+  func showWiFiPasswordEntry(ssid: String) {
+    savedKeyboardMode = (chinese, uppercase)
+    pendingWiFiSSID = ssid
+    textEntryTarget = .wifiPassword
+    keyboardDraft = ""
+    keyboardSymbols = false
+    clearPinyin()
+    chinese = false
+    uppercase = false
+    keyboardFocus = FocusGrid(rows: keyboardRows.map(\.count))
+    keyboardVisible = true
+  }
   func showSMBTextEntry(_ field: SMBControl) {
     keyboardSymbols = false
     savedKeyboardMode = (chinese, uppercase)
@@ -2835,12 +2950,17 @@ struct LibraryScanObservation: Codable {
       case .pluginSourceReference: pluginManager.saveSourceReference(keyboardDraft)
       case .moduleReference:
         if let owner = moduleLookupOwner { lookupModule(keyboardDraft, owner: owner) }
+      case .wifiPassword:
+        if let ssid = pendingWiFiSSID {
+          wifi.connect(ssid: ssid, password: keyboardDraft)
+        }
       case .search: break
       }
     }
     keyboardVisible = false
     keyboardDraft = ""
     moduleLookupOwner = nil
+    pendingWiFiSSID = nil
     if let savedKeyboardMode { (chinese, uppercase) = savedKeyboardMode }
     savedKeyboardMode = nil
     textEntryTarget = .search
@@ -2879,7 +2999,16 @@ struct LibraryScanObservation: Codable {
       }
       keyboardVisible = false
       if section == .bilibili, moduleSupportsSearch {
-        loadModule(action: search.isEmpty ? "browse" : "search", input: ["query": search])
+        if hasBilibiliTabs {
+          bilibiliChannel = .search
+          bilibiliLastSearch = search
+          if !search.isEmpty { focusFirstModuleItemOnLoad = true }
+        }
+        if search.isEmpty && hasBilibiliTabs {
+          online = []; moduleNextPage = nil; moduleLoadFailure = nil; moduleNeedsLogin = false
+        } else {
+          loadModule(action: search.isEmpty ? "browse" : "search", input: ["query": search])
+        }
       }
       rebuildFocus()
     default:
@@ -3094,6 +3223,26 @@ struct LibraryScanObservation: Codable {
       case .down, .right: pluginManager.move(1)
       case .select: pluginManager.activate()
       case .back, .home: pluginManager.back()
+      default: break
+      }
+      return
+    }
+    if bluetooth.isPresented {
+      switch action {
+      case .up, .left: bluetooth.move(-1)
+      case .down, .right: bluetooth.move(1)
+      case .select: bluetooth.activate()
+      case .back, .home, .menu: bluetooth.close()
+      default: break
+      }
+      return
+    }
+    if wifi.isPresented && !keyboardVisible {
+      switch action {
+      case .up, .left: wifi.move(-1)
+      case .down, .right: wifi.move(1)
+      case .select: wifi.activate()
+      case .back, .home, .menu: wifi.close()
       default: break
       }
       return
@@ -3411,19 +3560,72 @@ struct LibraryScanObservation: Codable {
       }
       return
     }
-    if detail != nil {
+    if let currentDetail = detail {
       switch action {
-      case .left: detailAction = max(0, detailAction - 1)
-      case .right: detailAction = min(detail.map { detailControls(for: $0).count - 1 } ?? 0, detailAction + 1)
-      case .menu: if let detail { presentItemActions(for: detail) }
+      case .up:
+        switch detailShelf.focusedRegion {
+        case .episodes:
+          detailShelf.focusedRegion = detailShelf.hasMultipleSeasons ? .seasons : .actions
+        case .seasons:
+          detailShelf.focusedRegion = .actions
+        case .actions:
+          break
+        }
+      case .down:
+        switch detailShelf.focusedRegion {
+        case .actions:
+          if detailShelf.hasMultipleSeasons {
+            detailShelf.focusedRegion = .seasons
+          } else if detailShelf.hasShelfItems {
+            detailShelf.focusedRegion = .episodes
+          }
+        case .seasons:
+          if !detailShelf.currentEpisodes.isEmpty {
+            detailShelf.focusedRegion = .episodes
+          }
+        case .episodes:
+          break
+        }
+      case .left:
+        switch detailShelf.focusedRegion {
+        case .actions:
+          detailAction = max(0, detailAction - 1)
+        case .seasons:
+          let nextIdx = max(0, detailShelf.selectedGroupIndex - 1)
+          detailShelf.selectSeason(nextIdx, currentItemID: currentDetail.id)
+        case .episodes:
+          detailShelf.focusedEpisodeIndex = max(0, detailShelf.focusedEpisodeIndex - 1)
+        }
+      case .right:
+        switch detailShelf.focusedRegion {
+        case .actions:
+          detailAction = min(max(0, detailControls(for: currentDetail).count - 1), detailAction + 1)
+        case .seasons:
+          let nextIdx = min(max(0, detailShelf.groups.count - 1), detailShelf.selectedGroupIndex + 1)
+          detailShelf.selectSeason(nextIdx, currentItemID: currentDetail.id)
+        case .episodes:
+          detailShelf.focusedEpisodeIndex = min(max(0, detailShelf.currentEpisodes.count - 1), detailShelf.focusedEpisodeIndex + 1)
+        }
+      case .menu:
+        presentItemActions(for: currentDetail)
       case .back, .home:
         playbackRequestID = UUID()
         loading = false
         closeHistoryDetail()
       case .select:
-        if let detail {
-          let controls = detailControls(for: detail)
-          if controls.indices.contains(detailAction) { performDetailControl(controls[detailAction], item: detail) }
+        switch detailShelf.focusedRegion {
+        case .actions:
+          let controls = detailControls(for: currentDetail)
+          if controls.indices.contains(detailAction) { performDetailControl(controls[detailAction], item: currentDetail) }
+        case .seasons:
+          if !detailShelf.currentEpisodes.isEmpty {
+            detailShelf.focusedRegion = .episodes
+          }
+        case .episodes:
+          let eps = detailShelf.currentEpisodes
+          if eps.indices.contains(detailShelf.focusedEpisodeIndex) {
+            playFromDetailShelf(eps[detailShelf.focusedEpisodeIndex])
+          }
         }
       default: break
       }
@@ -3486,7 +3688,14 @@ struct LibraryScanObservation: Codable {
           savedKeyboardMode = nil
           if section == .bilibili {
             if isRetroArchModule { loadRetroArch(query: trimmed) }
-            else { loadModule(action: "search", input: ["query": trimmed]) }
+            else {
+              if hasBilibiliTabs {
+                bilibiliChannel = .search
+                bilibiliLastSearch = trimmed
+                focusFirstModuleItemOnLoad = true
+              }
+              loadModule(action: "search", input: ["query": trimmed])
+            }
           } else {
             rootBrowseCache = nil
             rebuildFocus()
@@ -3517,7 +3726,14 @@ struct LibraryScanObservation: Codable {
       search = query
       if section == .bilibili {
         if isRetroArchModule { loadRetroArch(query: query) }
-        else { loadModule(action: "search", input: ["query": query]) }
+        else {
+          if hasBilibiliTabs {
+            bilibiliChannel = .search
+            bilibiliLastSearch = query
+            focusFirstModuleItemOnLoad = true
+          }
+          loadModule(action: "search", input: ["query": query])
+        }
       } else {
         navigate(.library)
         search = query
@@ -3570,6 +3786,10 @@ struct LibraryScanObservation: Codable {
     case .phoneCompanion:
       phoneCompanion.panelSelection = 0
       phoneCompanion.isPanelPresented = true
+    case .wifi:
+      wifi.present()
+    case .bluetooth:
+      bluetooth.present()
     case .accounts:
       for plugin in plugins where plugin.manifest.authentication != nil { login.refresh(plugin) }
       accountSettingsIndex = 0; accountSettingsVisible = true
@@ -3630,7 +3850,14 @@ struct LibraryScanObservation: Codable {
       if let setting = TVSetting.visibleSetting(row: row, column: col) { performSetting(setting) }
       return
     }
-    if hasBilibiliTabs, row == bilibiliChannelRow { selectBilibiliChannel(at: col); return }
+    if hasBilibiliTabs, row == bilibiliChannelRow {
+      if BilibiliChannel.allCases.indices.contains(col), BilibiliChannel.allCases[col] == .search, bilibiliChannel == .search {
+        showKeyboard()
+      } else {
+        selectBilibiliChannel(at: col, openSearchIfEmpty: true)
+      }
+      return
+    }
     if hasRetroArchSystemTabs, row == bilibiliChannelRow {
       if retroArchSystems.indices.contains(col) { selectRetroArchSystem(retroArchSystems[col]) }
       return
@@ -4136,6 +4363,25 @@ struct LibraryScanObservation: Codable {
     ) { [weak self, weak avItem] _ in
       Task { @MainActor in
         guard let self, let avItem, self.player?.currentItem === avItem else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let resumeAt = max(self.elapsed, avItem.currentTime().seconds.isFinite ? avItem.currentTime().seconds : 0)
+        if !CommandLine.arguments.contains("--ui-smoke"),
+          let retryItem = self.playbackRetryItem,
+          retryItem.source != "local",
+          resumeAt > 1,
+          (self.lastRemoteStreamRecoveryID != retryItem.id || now - self.lastRemoteStreamRecoveryAt > 45) {
+          self.lastRemoteStreamRecoveryID = retryItem.id
+          self.lastRemoteStreamRecoveryAt = now
+          self.saveProgress()
+          let wasPaused = self.paused
+          self.stopPlayback(invalidateRequest: false)
+          if retryItem.source == "mtv.bilibili" {
+            self.pendingQualityResume = PlaybackQualityResume(itemID: retryItem.id, position: resumeAt, paused: wasPaused)
+          }
+          self.showToast(L("网络波动，正在自动重连…"))
+          self.play(retryItem, fromBeginning: false, switchingVideo: true)
+          return
+        }
         self.presentPlaybackInterruption("播放已中断。可以重新播放，或返回选择其他内容。", failure: true)
       }
     }

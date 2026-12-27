@@ -12,6 +12,7 @@
 <key>NSNetworkVolumesUsageDescription</key><string>MacTV reads and plays media from the network folders you choose. Your files are not changed.</string>
 <key>NSLocalNetworkUsageDescription</key><string>MacTV connects to the NAS and local media services you choose.</string>
 <key>NSAppleMusicUsageDescription</key><string>MacTV reads your local Music library to browse and play downloaded, unprotected tracks.</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>MacTV uses Bluetooth to connect, disconnect, and pair remotes, headphones, speakers, and game controllers.</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundleVersion</key><string>100</string>

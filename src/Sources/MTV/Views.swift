@@ -477,6 +477,8 @@ struct RootView: View {
           AutomaticMetadataPanel(controller: model.automaticMetadata)
         }
         if model.phoneCompanion.isPanelPresented { PhoneCompanionPanel(model: model, service: model.phoneCompanion) }
+        if model.bluetooth.isPresented { BluetoothPanel(controller: model.bluetooth) }
+        if model.wifi.isPresented { WiFiPanel(controller: model.wifi) }
         if model.keyboardVisible { KeyboardScreen(model: model) }
         if model.accountSettingsVisible && !model.login.isPresented { TVAccounts(model: model) }
         if model.login.isPresented { LoginPanel(controller: model.login) }
@@ -685,9 +687,11 @@ struct RootView: View {
   }
   private var moduleUtilities: some View {
     HStack(spacing: 10) {
-      moduleUtility(model.modulePrimaryTitle,
-        symbol: !model.modulePath.isEmpty ? "arrow.uturn.backward" : model.moduleSupportsSearch ? "magnifyingglass" : "arrow.clockwise", column: 0) {
-        model.modulePrimaryAction()
+      if model.bilibiliToolbarHasPrimary {
+        moduleUtility(model.modulePrimaryTitle,
+          symbol: !model.modulePath.isEmpty ? "arrow.uturn.backward" : model.moduleSupportsSearch ? "magnifyingglass" : "arrow.clockwise", column: 0) {
+          model.modulePrimaryAction()
+        }
       }
       if model.isRetroArchModule {
         moduleUtility(L("刷新"), symbol: "arrow.clockwise", column: 1) {
@@ -879,11 +883,25 @@ struct RootView: View {
                 : L("换个关键词再试试。")))
           ).frame(maxWidth: .infinity, minHeight: 300)
         } else {
-          ContentUnavailableView(
-            model.moduleNeedsLogin && model.section == .bilibili
-              ? L("登录\(model.moduleTitle)") : LT(model.section == .library && model.libraryPath.isEmpty && !model.libraryCatalog.root.isEmpty ? "当前分类没有匹配内容" : (model.search.isEmpty ? "还没有内容" : "没有匹配的影片")),
-            systemImage: model.moduleNeedsLogin && model.section == .bilibili ? "qrcode" : "film")
+          if model.hasBilibiliTabs && model.bilibiliChannel == .search && model.search.isEmpty {
+            VStack(spacing: 16) {
+              Image(systemName: "magnifyingglass")
+                .font(.system(size: 46, weight: .light))
+                .foregroundStyle(.secondary)
+              Text(L("搜索哔哩哔哩"))
+                .font(.system(size: 24, weight: .bold))
+              Text(L("在上方「搜索」标签按确认键，或直接用手机输入关键词开始搜索"))
+                .font(.system(size: 16))
+                .foregroundStyle(.secondary)
+            }
             .frame(maxWidth: .infinity, minHeight: 300)
+          } else {
+            ContentUnavailableView(
+              model.moduleNeedsLogin && model.section == .bilibili
+                ? L("登录\(model.moduleTitle)") : LT(model.section == .library && model.libraryPath.isEmpty && !model.libraryCatalog.root.isEmpty ? "当前分类没有匹配内容" : (model.search.isEmpty ? "还没有内容" : "没有匹配的影片")),
+              systemImage: model.moduleNeedsLogin && model.section == .bilibili ? "qrcode" : "film")
+              .frame(maxWidth: .infinity, minHeight: 300)
+          }
         }
       }
       LazyVStack(alignment: .leading, spacing: 24) {
@@ -1249,41 +1267,45 @@ struct DetailView: View {
       LinearGradient(
         colors: [.black.opacity(0.65), .clear], startPoint: .leading, endPoint: .trailing
       ).ignoresSafeArea()
-      VStack(alignment: .leading, spacing: 22) {
-        Spacer()
-        Text(model.sourceTitle(for: item)).font(.system(size: 16, weight: .semibold))
+      let hasShelf = model.detailShelf.hasShelfItems || model.detailShelf.loading
+      VStack(alignment: .leading, spacing: hasShelf ? 14 : 22) {
+        Spacer(minLength: hasShelf ? 24 : 40)
+        Text(model.sourceTitle(for: item)).font(.system(size: 15, weight: .semibold))
           .foregroundStyle(.white.opacity(0.7))
-        Text(item.title).font(.system(size: 56, weight: .bold)).tracking(-1.8)
-          .lineLimit(3).minimumScaleFactor(0.7).allowsTightening(true).frame(
-          maxWidth: 820, alignment: .leading)
-        Text(item.subtitle).font(.system(size: 17, weight: .medium)).foregroundStyle(
-          .white.opacity(0.6))
+        Text(item.title).font(.system(size: hasShelf ? 44 : 56, weight: .bold)).tracking(hasShelf ? -1.2 : -1.8)
+          .lineLimit(2).minimumScaleFactor(0.7).allowsTightening(true).frame(
+          maxWidth: 880, alignment: .leading)
+        if !item.subtitle.isEmpty {
+          Text(item.subtitle).font(.system(size: 16, weight: .medium)).foregroundStyle(
+            .white.opacity(0.65))
+        }
         if let record = model.resumeRecord(for: item), record.resumablePosition > 0 {
-          VStack(alignment: .leading, spacing: 10) {
-            Text(L("上次看到 \(resumeClock(record.position))")).font(.system(size: 16, weight: .medium)).foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 8) {
+            Text(L("上次看到 \(resumeClock(record.position))")).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
             if let length = record.duration {
-              ProgressView(value: min(record.position, length), total: length).tint(.white).frame(width: 320)
+              ProgressView(value: min(record.position, length), total: length).tint(.white).frame(width: 300)
             }
           }
         }
-        HStack(spacing: 20) {
+        HStack(spacing: 16) {
           ForEach(Array(model.detailControls(for: item).enumerated()), id: \.element) { index, control in
             detailButton(control, index: index)
           }
-        }.padding(.vertical, 10)
+        }.padding(.vertical, hasShelf ? 4 : 10)
         if !item.overview.isEmpty {
-          Text(item.overview).font(.system(size: 18)).foregroundStyle(.white.opacity(0.76))
-            .lineSpacing(6).lineLimit(3).frame(maxWidth: 740, alignment: .leading)
+          Text(item.overview).font(.system(size: hasShelf ? 16 : 18)).foregroundStyle(.white.opacity(0.76))
+            .lineSpacing(5).lineLimit(hasShelf ? 2 : 3).frame(maxWidth: 820, alignment: .leading)
         }
         if item.localMetadata?.metadataReadFailed == true {
           Label(L("部分资料待更新"), systemImage: "exclamationmark.circle")
-            .font(.system(size: 15)).foregroundStyle(.orange)
+            .font(.system(size: 14)).foregroundStyle(.orange)
         }
-        if let address = item.metadataAttribution, let url = URL(string: address) {
+        DetailCollectionShelfView(model: model, shelf: model.detailShelf, currentItem: item)
+        if !hasShelf, let address = item.metadataAttribution, let url = URL(string: address) {
           Link(url.host?.contains("tvmaze") == true ? "TVmaze" : "TMDB", destination: url)
             .font(.system(size: 13)).foregroundStyle(.white.opacity(0.45))
         }
-      }.padding(.horizontal, 70).padding(.bottom, 65)
+      }.padding(.horizontal, 64).padding(.bottom, hasShelf ? 36 : 65)
     }
   }
   func resumeClock(_ value: Double) -> String {
@@ -1298,10 +1320,14 @@ struct DetailView: View {
             Label(model.loading ? L("加载中…") : ((model.resumeRecord(for: item)?.resumablePosition ?? 0) > 0 ? L("继续播放") : L("播放")), systemImage: "play.fill")
               .font(.system(size: 19, weight: .semibold)).foregroundStyle(.black)
               .padding(.horizontal, 45).padding(.vertical, 20).background(.white, in: Capsule())
-          }.buttonStyle(.plain).focusable(false).shadow(
-            color: .white.opacity(model.detailAction == index ? 0.25 : 0), radius: 20
+          }.buttonStyle(.plain).focusable(false)
+          .overlay(
+            Capsule().strokeBorder(.white.opacity(model.detailShelf.focusedRegion == .actions && model.detailAction == index ? 0.95 : 0), lineWidth: 2.5)
           )
-          .tvPointerFocus { model.detailAction = index }
+          .shadow(
+            color: .white.opacity(model.detailShelf.focusedRegion == .actions && model.detailAction == index ? 0.3 : 0), radius: 20
+          )
+          .tvPointerFocus { model.detailShelf.focusedRegion = .actions; model.detailAction = index }
     } else if control == .close {
       Button { model.performDetailControl(control, item: item) } label: {
             Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).frame(
@@ -1310,13 +1336,13 @@ struct DetailView: View {
           }.buttonStyle(.plain).focusable(false).accessibilityLabel(L("返回"))
             .overlay(
               Circle().strokeBorder(
-                .white.opacity(model.detailAction == index ? 1 : 0),
+                .white.opacity(model.detailShelf.focusedRegion == .actions && model.detailAction == index ? 1 : 0),
                 lineWidth: 2)
             )
-            .tvPointerFocus { model.detailAction = index }
+            .tvPointerFocus { model.detailShelf.focusedRegion = .actions; model.detailAction = index }
     } else {
-      TVButton(selected: model.detailAction == index, action: { model.performDetailControl(control, item: item) },
-        hover: { model.detailAction = index }) {
+      TVButton(selected: model.detailShelf.focusedRegion == .actions && model.detailAction == index, action: { model.detailShelf.focusedRegion = .actions; model.performDetailControl(control, item: item) },
+        hover: { model.detailShelf.focusedRegion = .actions; model.detailAction = index }) {
         switch control {
         case .restart: Label(L("从头播放"), systemImage: "arrow.counterclockwise").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
         case .metadata: Label(L("匹配信息"), systemImage: "wand.and.stars").font(.system(size: 18, weight: .medium)).padding(.horizontal, 20).padding(.vertical, 16)
