@@ -708,11 +708,6 @@ struct RootView: View {
             .scaleEffect(model.focus.row == 1 && !reduceMotion ? 1.05 : 1)
             .shadow(color: .white.opacity(model.focus.row == 1 ? 0.28 : 0), radius: 18)
             .tvPointerFocus { model.focus.select(row: 1, column: 0) }
-          if carouselItems.count > 1, model.focus.row == 1 {
-            Text(L("← / → 切换海报"))
-              .font(.system(size: 13, weight: .medium))
-              .foregroundStyle(.white.opacity(0.58))
-          }
         }.padding(.top, 2)
       }.padding(.leading, 64).padding(.bottom, 34).frame(
         maxWidth: 740, maxHeight: .infinity, alignment: .bottomLeading)
