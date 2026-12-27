@@ -263,4 +263,36 @@ struct PluginTests {
     store.clear(for: "movie-1", source: "local")
     #expect(store.position(for: "movie-1", source: "local") == 0)
   }
+  @Test func musicPluginAcceptsAppleMusicArtworkAndRejectsInjectedReferences() throws {
+    let manifest = PluginManifest(
+      id: "community.music", name: "Music", version: "0.1.0", apiVersion: 1,
+      entry: "plugin.js", domains: [], capabilities: ["browse", "search", "folders", "library"],
+      nativeLibraries: ["music"]
+    )
+    let validTrack = MediaItem(
+      id: "t1", title: "一直很安静", subtitle: "阿桑", source: "community.music",
+      reference: "apple-music:track:9B2AECF925B126CB:96255DC711CA2890", kind: .audio,
+      artworkReference: "apple-music:track:96255DC711CA2890"
+    )
+    let normalized = try PluginContentValidator.normalize([validTrack], manifest: manifest)
+    #expect(normalized.count == 1)
+    #expect(normalized[0].artworkReference == "apple-music:track:96255DC711CA2890")
+
+    for badRef in [
+      "apple-music:track:not-hex!",
+      "apple-music:track:96255DC711CA2890\"; do shell",
+      "apple-music:track:../secret",
+      "https://evil.example/art.jpg"
+    ] {
+      let invalid = MediaItem(
+        id: "bad", title: "Bad", source: "community.music",
+        reference: "apple-music:track:9B2AECF925B126CB:96255DC711CA2890", kind: .audio,
+        artworkReference: badRef
+      )
+      #expect(throws: Error.self) {
+        _ = try PluginContentValidator.normalize([invalid], manifest: manifest)
+      }
+    }
+  }
+
 }

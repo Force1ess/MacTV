@@ -93,7 +93,12 @@ import MTVCore
 
 extension AppModel {
   var homeMediaOffset: Int { 3 + (continueWatching.entries.isEmpty ? 0 : 1) + (watchlist.entries.isEmpty ? 0 : 1) }
-  var mediaFocusOffset: Int { section == .home ? homeMediaOffset : ((hasBilibiliTabs || hasRetroArchSystemTabs) ? bilibiliChannelRow : moduleToolbarRow) + 1 }
+  var mediaFocusOffset: Int {
+    if section == .home { return homeMediaOffset }
+    if section == .library { return 2 }
+    if hasBilibiliTabs || hasRetroArchSystemTabs { return bilibiliChannelRow + 1 }
+    return moduleHasToolbarRow ? moduleToolbarRow + 1 : 1
+  }
   func historyDidUpdate(_ previous: [PlaybackHistoryEntry]) {
     savedShelvesDidUpdate(history: previous.map(\.context), watchlist: watchlist.entries)
   }

@@ -115,8 +115,10 @@ public enum PluginContentValidator {
     var result: [MediaItem] = []
     for var item in items {
       if let artwork = item.artworkReference {
-        guard manifest.nativeLibraries?.contains("music") == true,
-          artwork.range(of:#"^[0-9]{1,32}$"#,options:.regularExpression) != nil else { throw MTVError.message("Invalid native artwork reference") }
+        let validArtwork = artwork.range(of: #"^[0-9]{1,32}$"#, options: .regularExpression) != nil
+          || artwork.range(of: #"^apple-music:track:[0-9A-Fa-f]{1,32}$"#, options: .regularExpression) != nil
+        guard manifest.nativeLibraries?.contains("music") == true, validArtwork
+        else { throw MTVError.message("Invalid native artwork reference") }
       }
       if item.kind == .photo || item.kind == .audio {
         let required = item.kind == .photo ? "pictures" : "music"

@@ -23,6 +23,8 @@ import SwiftUI
   private var player: AVPlayer?
   private var observer: Any?
   private var loading: Task<Void, Never>?
+  private var appleMusicPollTask: Task<Void, Never>?
+  private var isAppleMusic = false
   private var generation = UUID()
   var onStep: ((Int) -> Void)?
   var isPresented: Bool { item != nil }
@@ -45,6 +47,56 @@ import SwiftUI
         imageFailure = ["stage":"download","domain":value.domain,"code":String(value.code)]
         message = L("This image could not be opened.")
         failure(error)
+      }
+    }
+  }
+  func openAppleMusic(_ item: MediaItem) {
+    close()
+    self.item = item
+    isAppleMusic = true
+    audioState = "loading"
+    let attempt = generation
+    if let artRef = item.artworkReference ?? item.reference {
+      loading = Task {
+        guard let data = try? await MusicArtwork.shared.data(owner: item.source, track: artRef),
+              !Task.isCancelled, generation == attempt,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1024
+              ] as CFDictionary) else { return }
+        audioArtwork = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+      }
+    }
+    let ref = item.reference ?? ""
+    appleMusicPollTask = Task {
+      do {
+        try await AppleMusicBridge.shared.play(reference: ref)
+      } catch {
+        guard !Task.isCancelled, generation == attempt else { return }
+        audioState = "failed"
+        message = error.localizedDescription
+        return
+      }
+      var sawPlaying = false
+      while !Task.isCancelled && generation == attempt {
+        if let st = await AppleMusicBridge.shared.status() {
+          guard !Task.isCancelled, generation == attempt else { break }
+          audioState = st.state
+          paused = st.state != "playing"
+          elapsed = st.position.isFinite ? st.position : 0
+          duration = st.duration.isFinite ? st.duration : 0
+          volume = Float(st.volume) / 100.0
+          if st.state == "playing" { sawPlaying = true }
+          if sawPlaying && st.state == "stopped" && duration > 0 && elapsed == 0 {
+            audioState = "ended"
+            paused = true
+            onStep?(1)
+            break
+          }
+        }
+        try? await Task.sleep(for: .milliseconds(900))
       }
     }
   }
@@ -127,7 +179,14 @@ import SwiftUI
     case .right: if item?.kind == .photo { onStep?(1) } else { seek(15) }
     case .up: if item?.kind == .audio { onStep?(-1) }
     case .down: if item?.kind == .audio { onStep?(1) }
-    case .select: if let player { paused.toggle(); if paused { player.pause() } else { player.play() } }
+    case .select:
+      if isAppleMusic {
+        paused.toggle()
+        audioState = paused ? "paused" : "playing"
+        Task { await AppleMusicBridge.shared.togglePlayPause() }
+      } else if let player {
+        paused.toggle(); if paused { player.pause() } else { player.play() }
+      }
     default: break
     }
   }
@@ -140,14 +199,30 @@ import SwiftUI
     if key == 7 {
       if volume > 0 { volumeBeforeMute = volume; volume = 0 } else { volume = max(0.05,volumeBeforeMute) }
     } else { volume = min(1,max(0,volume + (key == 0 ? 0.0625 : -0.0625))) }
-    player?.volume = volume * systemVolumeScale
+    if isAppleMusic {
+      let pct = Int(round(volume * 100))
+      Task { await AppleMusicBridge.shared.setVolume(pct) }
+    } else {
+      player?.volume = volume * systemVolumeScale
+    }
   }
   private func seek(_ offset: Double) {
+    if isAppleMusic {
+      guard duration > 0 else { return }
+      let target = min(max(0, elapsed + offset), duration)
+      elapsed = target
+      Task { await AppleMusicBridge.shared.seek(to: target) }
+      return
+    }
     guard let player, duration > 0 else { return }
     player.seek(to:CMTime(seconds:min(max(0,elapsed+offset),duration),preferredTimescale:600))
   }
   func close() {
+    let wasAppleMusic = isAppleMusic
     generation = UUID(); loading?.cancel(); loading = nil
+    appleMusicPollTask?.cancel(); appleMusicPollTask = nil
+    isAppleMusic = false
+    if wasAppleMusic { Task { await AppleMusicBridge.shared.pause() } }
     if let observer, let player { player.removeTimeObserver(observer) }
     if let endedObserver { NotificationCenter.default.removeObserver(endedObserver) }; endedObserver = nil
     audioStatusObservation = nil; audioArtwork = nil

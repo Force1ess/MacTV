@@ -88,6 +88,10 @@ final class ArtworkCache: @unchecked Sendable {
       guard let data = try? await MusicArtwork.shared.data(url), let image = await Self.decode(data) else { return nil }
       return image
     }
+    if url.scheme == "mactv-photo-asset" {
+      guard let data = try? await ApplePhotosLibrary.shared.thumbnail(url), let image = await Self.decode(data) else { return nil }
+      return image
+    }
     if url.scheme == "mactv-cloud-photo" {
       guard allowsNetwork, let data = try? await CloudPhotos.shared.thumbnail(url), let image = await Self.decode(data) else { return nil }
       await CloudPhotos.shared.noteDecodedPreview()

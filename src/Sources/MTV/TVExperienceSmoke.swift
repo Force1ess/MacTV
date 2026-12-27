@@ -65,11 +65,11 @@ extension UISmoke {
       checks["tvBilibiliDefaultsToCenteredHome"] = model.bilibiliChannel == .home && BilibiliChannel.allCases[2] == .home
       checks["tvBilibiliActualHomepageLoads"] = !model.online.isEmpty && model.moduleLoadFailure == nil
       if let failure = model.moduleLoadFailure { try? Data(failure.message.utf8).write(to: output.appendingPathComponent("homepage-error.txt")) }
-      model.focus.select(row: 1, column: 2)
+      model.focus.select(row: model.bilibiliChannelRow, column: 2)
       model.handle(.down)
-      checks["tvBilibiliHomeDownEntersSearch"] = model.focus.row == model.moduleToolbarRow && model.focus.column == 0
+      checks["tvBilibiliHomeDownEntersSearch"] = model.focus.row == model.mediaFocusOffset
       model.handle(.up)
-      checks["tvBilibiliSearchUpRestoresCurrentChannel"] = model.focus.row == 1 && model.focus.column == 2
+      checks["tvBilibiliSearchUpRestoresCurrentChannel"] = model.focus.row == model.bilibiliChannelRow && model.focus.column == 2
       await settle()
       capture(window, to: output.appendingPathComponent("bilibili-home.png"))
       model.handle(.left); await wait { !model.loading }

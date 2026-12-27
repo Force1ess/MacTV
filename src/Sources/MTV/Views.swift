@@ -502,7 +502,7 @@ struct RootView: View {
                     Label(L("继续观看暂不可用：") + error, systemImage: "exclamationmark.circle")
                       .font(.system(size: 16)).foregroundStyle(.secondary)
                   }
-                } else {
+                } else if !(model.moduleIsStreamlined && model.modulePath.isEmpty && !model.hasBilibiliTabs) {
                   sectionHeading.padding(.top, model.section == .settings ? 6 : 8)
                 }
                 if model.section == .home || model.section == .library || model.section == .bilibili
@@ -897,7 +897,17 @@ struct RootView: View {
   }
   var sectionHeading: some View {
     VStack(alignment: .leading, spacing: 14) {
-      if model.hasModuleSubnavigation {
+      if model.moduleIsStreamlined {
+        if !model.modulePath.isEmpty {
+          HStack(spacing: 14) {
+            Text(model.moduleLocationTitle).font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: 16)
+            moduleUtility(L("返回"), symbol: "arrow.uturn.backward", column: 0) {
+              model.modulePrimaryAction()
+            }
+          }
+        }
+      } else if model.hasModuleSubnavigation {
         HStack(spacing: 14) {
           if !model.modulePath.isEmpty {
             Text(model.moduleLocationTitle).font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
@@ -997,7 +1007,7 @@ struct RootView: View {
           }
         }
       }
-    }.id(model.section == .settings || model.section == .extensions || model.hasBilibiliTabs ? "heading" : "row-\(model.moduleToolbarRow)")
+    }.id(model.section == .settings || model.section == .extensions || model.hasBilibiliTabs || !model.moduleHasToolbarRow ? "heading" : "row-\(model.moduleToolbarRow)")
   }
   func mediaGrid(width: CGFloat) -> some View {
     let cardWidth = max(
@@ -1223,6 +1233,17 @@ struct RootView: View {
           }, hover: { model.focus.select(row: model.mediaFocusOffset + model.mediaRows.count, column: 0) }
         ) {
           Label(L("重试加载"), systemImage: "arrow.clockwise").font(.system(size: 19, weight: .medium)).padding(
+            22
+          ).frame(maxWidth: .infinity)
+        }.id("row-\(model.mediaFocusOffset + model.mediaRows.count)")
+        } else if model.moduleNeedsLogin && model.online.isEmpty { TVButton(
+          selected: model.focus.row == model.mediaFocusOffset + model.mediaRows.count,
+          action: {
+            model.focus.select(row: model.mediaFocusOffset + model.mediaRows.count, column: 0)
+            model.activate()
+          }, hover: { model.focus.select(row: model.mediaFocusOffset + model.mediaRows.count, column: 0) }
+        ) {
+          Label(L("登录\(model.moduleTitle)"), systemImage: "person.crop.circle.badge.checkmark").font(.system(size: 19, weight: .medium)).padding(
             22
           ).frame(maxWidth: .infinity)
         }.id("row-\(model.mediaFocusOffset + model.mediaRows.count)")

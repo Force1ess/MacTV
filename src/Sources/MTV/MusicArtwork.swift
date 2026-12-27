@@ -19,6 +19,11 @@ actor MusicArtwork {
     return try await data(owner:owner,track:track)
   }
   func data(owner: String, track: String) async throws -> Data {
+    if track.hasPrefix("apple-music:track:") {
+      let rest = String(track.dropFirst("apple-music:track:".count))
+      let trackID = rest.split(separator: ":").last.map(String.init) ?? rest
+      return try await AppleMusicBridge.shared.artworkData(trackID: trackID)
+    }
     let file = try NativeLibrary.shared.asset(pluginID:owner,services:["music"],reference:track,kind:.audio)
     let key = (owner + ":" + track) as NSString
     if let data = cache.object(forKey:key) { return data as Data }

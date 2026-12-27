@@ -292,13 +292,16 @@ struct LibraryScanObservation: Codable {
   private var bilibiliLastSearch = ""
   var hasBilibiliTabs: Bool { section == .bilibili && activePlugin?.id == "mtv.bilibili" }
   var isRetroArchModule: Bool { section == .bilibili && activePlugin?.id == "mtv.retroarch" }
+  var moduleIsStreamlined: Bool { section == .bilibili && (activePlugin?.id == "mtv.bilibili" || activePlugin?.id == "mtv.quark") }
+  var moduleHasToolbarRow: Bool { section != .bilibili || !moduleIsStreamlined || !modulePath.isEmpty }
   var retroArchSystems: [String] { [""] + retroArchSnapshot.systems }
   var hasRetroArchSystemTabs: Bool { isRetroArchModule && !retroArchSnapshot.systems.isEmpty }
   var hasModuleSubnavigation: Bool { hasBilibiliTabs || (section == .bilibili && (activePlugin?.id == "mtv.quark" || activePlugin?.id == "mtv.retroarch")) }
   var moduleToolbarRow: Int { 1 }
-  let bilibiliChannelRow = 2
+  var bilibiliChannelRow: Int { moduleHasToolbarRow ? 2 : 1 }
   @Published var moduleNextPage: String?
   @Published var moduleNeedsLogin = false
+  private var autoPromptedLoginKey: String?
   @Published var modulePath: [MediaItem] = []
   struct ModuleLoadFailure {
     let pluginID: String
@@ -310,7 +313,7 @@ struct LibraryScanObservation: Codable {
     let message: String
   }
   @Published private(set) var moduleLoadFailure: ModuleLoadFailure?
-  var moduleHasFooter: Bool { moduleNextPage != nil || moduleLoadFailure != nil }
+  var moduleHasFooter: Bool { moduleNextPage != nil || moduleLoadFailure != nil || (moduleNeedsLogin && online.isEmpty && activePlugin?.manifest.authentication != nil) }
   private struct ModuleSnapshot {
     let items: [MediaItem]
     let next: String?
@@ -1490,8 +1493,17 @@ struct LibraryScanObservation: Codable {
     case .library: focus.rows = [5, 3 + (needsSMBReconnect ? 1 : 0)] + mediaRows.map(\.count)
     case .bilibili:
       var rows: [Int] = [5]
-      let actionColumns: Int = isRetroArchModule ? 4 : ((bilibiliToolbarHasPrimary ? 1 : 0) + (activePlugin?.manifest.authentication == nil ? 0 : 1) + (moduleSupportsLookup ? 1 : 0))
-      rows.append(actionColumns)
+      if moduleHasToolbarRow {
+        let actionColumns: Int
+        if moduleIsStreamlined {
+          actionColumns = 1
+        } else if isRetroArchModule {
+          actionColumns = 4
+        } else {
+          actionColumns = (bilibiliToolbarHasPrimary ? 1 : 0) + (activePlugin?.manifest.authentication == nil ? 0 : 1) + (moduleSupportsLookup ? 1 : 0)
+        }
+        rows.append(actionColumns)
+      }
       if hasBilibiliTabs { rows.append(BilibiliChannel.allCases.count) }
       else if hasRetroArchSystemTabs { rows.append(retroArchSystems.count) }
       rows.append(contentsOf: mediaRows.map(\.count))
@@ -1746,7 +1758,7 @@ struct LibraryScanObservation: Codable {
       let index = previousRow == bilibiliChannelRow ? focus.column : (retroArchSystems.firstIndex(of: retroArchSelectedSystem) ?? 0)
       if retroArchSystems.indices.contains(index) { selectRetroArchSystem(retroArchSystems[index]) }
     }
-    if section == .bilibili, dy != 0, focus.row == moduleToolbarRow, previousRow != moduleToolbarRow {
+    if section == .bilibili, moduleHasToolbarRow, dy != 0, focus.row == moduleToolbarRow, previousRow != moduleToolbarRow {
       focus.select(row: moduleToolbarRow, column: 0)
     }
     if section == .settings, previousRow == 0, focus.row > 0 {
@@ -1867,6 +1879,7 @@ struct LibraryScanObservation: Codable {
     if plugin.id == "mtv.bilibili" { bilibiliChannel = .home }
     moduleLoadFailure = nil
     moduleNeedsLogin = false
+    autoPromptedLoginKey = nil
     modulePath = []
     moduleHistory = []
     if moduleSessionAccess == .stored { login.refresh(plugin) }
@@ -1949,13 +1962,13 @@ struct LibraryScanObservation: Codable {
             normalized[index] = item
           }
         }
-        for index in normalized.indices where normalized[index].kind == .photo {
+        for index in normalized.indices where normalized[index].kind == .photo || (normalized[index].reference?.hasPrefix(ApplePhotosLibrary.prefix) == true) {
           let reference = normalized[index].reference ?? ""
           if plugin.manifest.nativeLibraries?.contains("photos") == true {
             normalized[index].poster = try await PhotoResources.artwork(owner:plugin.id,reference:reference)
-          } else if reference.hasPrefix("quark:"), plugin.manifest.nativeLibraries?.contains("quark-pictures") == true {
+          } else if normalized[index].kind == .photo, reference.hasPrefix("quark:"), plugin.manifest.nativeLibraries?.contains("quark-pictures") == true {
             normalized[index].poster = await CloudPhotos.shared.preview(owner:plugin.id,reference:reference)
-          } else {
+          } else if normalized[index].kind == .photo {
             let url = try NativeLibrary.shared.asset(pluginID:plugin.id,services:plugin.manifest.nativeLibraries ?? [],reference:reference,kind:.photo)
             normalized[index].poster = url.absoluteString
           }
@@ -1973,6 +1986,20 @@ struct LibraryScanObservation: Codable {
         }
         if page.requiresLogin == true {
           online = []
+          moduleNeedsLogin = true
+          let promptKey = plugin.id + ":" + (plugin.id == "mtv.bilibili" ? bilibiliChannel.rawValue : "root")
+          if autoPromptedLoginKey != promptKey,
+             plugin.manifest.authentication != nil,
+             !DocumentationPreview.isActive,
+             !CommandLine.arguments.contains("--ui-smoke"),
+             !login.isPresented
+          {
+            autoPromptedLoginKey = promptKey
+            Task { @MainActor in
+              guard self.activePlugin?.id == plugin.id, !self.login.isPresented else { return }
+              self.showLogin(plugin)
+            }
+          }
         } else if append {
           let existing = Set(online.map(\.id))
           online += normalized.filter { !existing.contains($0.id) }
@@ -2034,6 +2061,16 @@ struct LibraryScanObservation: Codable {
         guard let self, let current = self.nativeMedia.item, let index = peers.firstIndex(where:{$0.id==current.id}), peers.indices.contains(index+step) else { return }
         self.openNativeMedia(peers[index+step])
       }
+      return
+    }
+    if kind == .audio, reference.hasPrefix(AppleMusicBridge.prefix) {
+      let peers = online.filter { $0.kind == .audio }
+      stopPlayback()
+      nativeMedia.onStep = { [weak self] step in
+        guard let self, let current = self.nativeMedia.item, let index = peers.firstIndex(where:{$0.id==current.id}), peers.indices.contains(index+step) else { return }
+        self.openNativeMedia(peers[index+step])
+      }
+      nativeMedia.openAppleMusic(item)
       return
     }
     do {
@@ -3944,7 +3981,11 @@ struct LibraryScanObservation: Codable {
       if retroArchSystems.indices.contains(col) { selectRetroArchSystem(retroArchSystems[col]) }
       return
     }
-    if row == (section == .bilibili ? moduleToolbarRow : 1) {
+    if (section == .library && row == 1) || (section == .bilibili && moduleHasToolbarRow && row == moduleToolbarRow) {
+      if moduleIsStreamlined {
+        modulePrimaryAction()
+        return
+      }
       if isRetroArchModule {
         switch col {
         case 1: loadRetroArch(query: search)
@@ -3984,6 +4025,10 @@ struct LibraryScanObservation: Codable {
     if section == .bilibili, row == mediaFocusOffset + mediaRows.count, moduleHasFooter {
       guard !foregroundLoading else { return }
       if moduleLoadFailure != nil { retryModuleLoad(); return }
+      if moduleNeedsLogin && online.isEmpty, let plugin = activePlugin, plugin.manifest.authentication != nil {
+        showLogin(plugin)
+        return
+      }
       guard let page = moduleNextPage else { return }
       loadModule(
         action: search.isEmpty ? "browse" : "search", input: ["query": search, "page": page],

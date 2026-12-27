@@ -158,6 +158,16 @@ enum PluginClient {
               let data=request.options.data(using:.utf8), let values=try JSONSerialization.jsonObject(with:data) as? [String:String] else { throw MTVError.message("Native resource access was not declared") }
             if request.argument=="photos" { return try await PhotoResources.browse(owner:plugin.id,input:values,cancellation:nativeCancellation) }
             if request.argument=="quark-pictures" { return try await CloudPhotos.shared.browse(requester:plugin.id,input:values) }
+            if request.argument=="music" {
+              do {
+                return try await AppleMusicBridge.shared.browse(owner:plugin.id,input:values,cancellation:nativeCancellation)
+              } catch let bridgeError {
+                if let fallback = try? await NativeLibrary.shared.requestAsync(pluginID:plugin.id,services:approved.manifest.nativeLibraries ?? [],service:request.argument,input:values,cancellation:nativeCancellation) {
+                  return fallback
+                }
+                throw bridgeError
+              }
+            }
             return try await NativeLibrary.shared.requestAsync(pluginID:plugin.id,services:approved.manifest.nativeLibraries ?? [],service:request.argument,input:values,cancellation:nativeCancellation)
           }
         },cancel:{ broker.cancel(); nativeCancellation.cancel() },terminate:{ processBox.cancel() })
@@ -176,6 +186,17 @@ enum PluginClient {
             guard approved.manifest.nativeLibraries?.contains(service) == true else { throw MTVError.message("Native library service was not declared") }
             if service == "photos" { payload = try await PhotoResources.browse(owner:plugin.id,input:values,cancellation:nativeCancellation) }
             else if service == "quark-pictures" { payload = try await CloudPhotos.shared.browse(requester:plugin.id,input:values) }
+            else if service == "music" {
+              do {
+                payload = try await AppleMusicBridge.shared.browse(owner:plugin.id,input:values,cancellation:nativeCancellation)
+              } catch let bridgeError {
+                if let fallback = try? NativeLibrary.shared.request(pluginID:plugin.id,services:approved.manifest.nativeLibraries ?? [],service:service,input:values,cancellation:nativeCancellation) {
+                  payload = fallback
+                } else {
+                  throw bridgeError
+                }
+              }
+            }
             else { payload = try NativeLibrary.shared.request(pluginID:plugin.id,services:approved.manifest.nativeLibraries ?? [],service:service,input:values,cancellation:nativeCancellation) }
           }
           catch { payload = Data(PluginNetworkBroker.json(["error":error.localizedDescription]).utf8) }

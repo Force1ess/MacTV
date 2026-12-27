@@ -72,6 +72,14 @@ import MTVCore
 
   static func image(for plugin: PluginRecord) -> NSImage? {
     if let bundled = bundledImages[plugin.id] { return bundled }
+    if plugin.id == "community.gallery" || plugin.manifest.nativeLibraries?.contains("photos") == true {
+      let path = "/System/Applications/Photos.app"
+      if FileManager.default.fileExists(atPath: path) { return appIcon(forPath: path) }
+    }
+    if plugin.id == "community.music" || plugin.manifest.nativeLibraries?.contains("music") == true {
+      let path = "/System/Applications/Music.app"
+      if FileManager.default.fileExists(atPath: path) { return appIcon(forPath: path) }
+    }
     if plugin.id == "mtv.retroarch" {
       if let cached = appIconCache[RetroArchCatalog.bundleID] { return cached }
       if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: RetroArchCatalog.bundleID)
