@@ -494,6 +494,17 @@ struct LibraryScanObservation: Codable {
   @Published private(set) var loadingNextVideo = false
   func adjacentVideo(_ direction: Int) -> MediaItem? {
     guard let current = playingItem else { return nil }
+    let shelfEps = detailShelf.currentEpisodes
+    if shelfEps.count > 1,
+      let shelfIdx = shelfEps.firstIndex(where: {
+        $0.id == current.id || ($0.reference != nil && $0.reference == current.reference)
+      }),
+      shelfEps.indices.contains(shelfIdx + direction) {
+      return shelfEps[shelfIdx + direction]
+    }
+    if direction == 1, let nextPart = modulePlaybackContinuation?.value.next {
+      return nextPart
+    }
     let videos: [MediaItem]
     if current.source == "local" {
       guard let url = current.url.flatMap(URL.init(string:)), url.isFileURL else { return nil }
@@ -953,10 +964,7 @@ struct LibraryScanObservation: Codable {
     wifiSubscription = wifi.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     detailShelfSubscription = detailShelf.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     wifi.onRequestPassword = { [weak self] ssid in self?.showWiFiPasswordEntry(ssid: ssid) }
-    if !CommandLine.arguments.contains("--ui-smoke") {
-      bluetooth.refreshSummary()
-      wifi.refreshSummary()
-    }
+
     watchlist.onUpdate = { [weak self] previous in self?.watchlistDidUpdate(previous) }
     watchlist.onOpen = { [weak self] context in self?.openSavedContent(context, shelf: .watchlist) }
     if !CommandLine.arguments.contains("--ui-smoke") {
@@ -1762,6 +1770,10 @@ struct LibraryScanObservation: Codable {
     loading = false
     section = value
     if value == .extensions, !DocumentationPreview.isActive { loadInstalledApps() }
+    if value == .settings, !CommandLine.arguments.contains("--ui-smoke") {
+      bluetooth.refreshSummary(useIOBluetooth: false)
+      wifi.refreshSummary()
+    }
     libraryPath = []
     libraryHistory = []
     search = ""
@@ -2121,7 +2133,12 @@ struct LibraryScanObservation: Codable {
     case .play: play(item)
     case .restart: play(item, fromBeginning: true)
     case .metadata: presentMetadata(for: item)
-    case .collection: openCollection(item)
+    case .collection:
+      if detailShelf.hasShelfItems && !CommandLine.arguments.contains("--ui-smoke") {
+        detailShelf.focusedRegion = .episodes
+      } else {
+        openCollection(item)
+      }
     case .watchlist: toggleWatchlist(item)
     case .delete:
       if let opt = itemActionOptions(for: item).first(where: { $0.isDestructive }) {
@@ -2954,7 +2971,20 @@ struct LibraryScanObservation: Codable {
         if let ssid = pendingWiFiSSID {
           wifi.connect(ssid: ssid, password: keyboardDraft)
         }
-      case .search: break
+      case .search:
+        if section == .bilibili, moduleSupportsSearch {
+          if hasBilibiliTabs {
+            bilibiliChannel = .search
+            bilibiliLastSearch = search
+            if !search.isEmpty { focusFirstModuleItemOnLoad = true }
+          }
+          if search.isEmpty && hasBilibiliTabs {
+            online = []; moduleNextPage = nil; moduleLoadFailure = nil; moduleNeedsLogin = false
+          } else {
+            loadModule(action: search.isEmpty ? "browse" : "search", input: ["query": search])
+          }
+        }
+        rebuildFocus()
       }
     }
     keyboardVisible = false
@@ -4363,25 +4393,7 @@ struct LibraryScanObservation: Codable {
     ) { [weak self, weak avItem] _ in
       Task { @MainActor in
         guard let self, let avItem, self.player?.currentItem === avItem else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        let resumeAt = max(self.elapsed, avItem.currentTime().seconds.isFinite ? avItem.currentTime().seconds : 0)
-        if !CommandLine.arguments.contains("--ui-smoke"),
-          let retryItem = self.playbackRetryItem,
-          retryItem.source != "local",
-          resumeAt > 1,
-          (self.lastRemoteStreamRecoveryID != retryItem.id || now - self.lastRemoteStreamRecoveryAt > 45) {
-          self.lastRemoteStreamRecoveryID = retryItem.id
-          self.lastRemoteStreamRecoveryAt = now
-          self.saveProgress()
-          let wasPaused = self.paused
-          self.stopPlayback(invalidateRequest: false)
-          if retryItem.source == "mtv.bilibili" {
-            self.pendingQualityResume = PlaybackQualityResume(itemID: retryItem.id, position: resumeAt, paused: wasPaused)
-          }
-          self.showToast(L("网络波动，正在自动重连…"))
-          self.play(retryItem, fromBeginning: false, switchingVideo: true)
-          return
-        }
+        if self.attemptRemoteStreamRecovery(for: avItem) { return }
         self.presentPlaybackInterruption("播放已中断。可以重新播放，或返回选择其他内容。", failure: true)
       }
     }
@@ -4403,6 +4415,7 @@ struct LibraryScanObservation: Codable {
         guard let self, self.player?.currentItem === item else { return }
         switch item.status {
         case .failed:
+          if self.attemptRemoteStreamRecovery(for: item) { return }
           self.presentPlaybackInterruption("播放已中断。可以重新播放，或返回选择其他内容。", failure: true)
         case .readyToPlay:
           self.markPlaybackBenchmark("itemReady")
@@ -4493,6 +4506,28 @@ struct LibraryScanObservation: Codable {
       wantsPlayback: !paused, ready: item.status == .readyToPlay, ended: ended)
     if stalled { presentPlaybackInterruption("播放暂时停住了，正在等待媒体。恢复后会自动继续；也可以重新播放。", failure: false) }
     else if playbackInterruption != nil { playbackInterruption = nil; showPlayerControls() }
+  }
+  private func attemptRemoteStreamRecovery(for avItem: AVPlayerItem) -> Bool {
+    guard !CommandLine.arguments.contains("--ui-smoke"),
+      let retryItem = playbackRetryItem,
+      retryItem.source != "local" else { return false }
+    let itemTime = avItem.currentTime().seconds
+    let resumeAt = max(elapsed, itemTime.isFinite ? itemTime : 0)
+    let now = ProcessInfo.processInfo.systemUptime
+    guard resumeAt > 1,
+      lastRemoteStreamRecoveryID != retryItem.id || now - lastRemoteStreamRecoveryAt > 45
+    else { return false }
+    lastRemoteStreamRecoveryID = retryItem.id
+    lastRemoteStreamRecoveryAt = now
+    saveProgress()
+    let wasPaused = paused
+    stopPlayback(invalidateRequest: false)
+    if retryItem.source == "mtv.bilibili" {
+      pendingQualityResume = PlaybackQualityResume(itemID: retryItem.id, position: resumeAt, paused: wasPaused)
+    }
+    showToast(L("网络波动，正在自动重连…"))
+    play(retryItem, fromBeginning: false, switchingVideo: true)
+    return true
   }
   private func presentPlaybackInterruption(_ message: String, failure: Bool) {
     playbackCompleted = false; episodeChoices = nil

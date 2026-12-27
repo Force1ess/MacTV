@@ -38,6 +38,7 @@ struct BilibiliNavigation: View {
             Text(channel == .search && !model.search.isEmpty ? model.search : LT(channel.title))
               .font(.system(size: 18, weight: .semibold))
               .lineLimit(1)
+              .frame(maxWidth: channel == .search ? 160 : nil)
           }
             .foregroundStyle(focused ? Color(nsColor: .textBackgroundColor) : Color.primary.opacity(active ? 1 : 0.62))
             .padding(.horizontal, 22).frame(height: 44)

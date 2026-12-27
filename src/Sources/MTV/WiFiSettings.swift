@@ -88,30 +88,43 @@ struct WiFiNetworkItem: Identifiable, Equatable {
   }
 
   func refreshSummary() {
-    guard let iface = CWWiFiClient.shared().interface() else {
-      poweredOn = false
-      currentSSID = nil
-      currentIP = nil
-      currentRSSI = nil
-      currentBand = nil
-      return
-    }
-    let name = iface.interfaceName ?? "en1"
-    interfaceName = name
-    poweredOn = iface.powerOn()
-    currentSSID = iface.ssid()
-    currentIP = Self.ipv4Address(for: name)
-    let rssi = iface.rssiValue()
-    currentRSSI = rssi != 0 ? rssi : nil
-    if let ch = iface.wlanChannel() {
-      switch ch.channelBand {
-      case .band5GHz: currentBand = "5 GHz"
-      case .band6GHz: currentBand = "6 GHz"
-      case .band2GHz: currentBand = "2.4 GHz"
-      default: currentBand = nil
+    ioQueue.async { [weak self] in
+      guard let iface = CWWiFiClient.shared().interface() else {
+        DispatchQueue.main.async {
+          self?.poweredOn = false
+          self?.currentSSID = nil
+          self?.currentIP = nil
+          self?.currentRSSI = nil
+          self?.currentBand = nil
+        }
+        return
       }
-    } else {
-      currentBand = nil
+      let name = iface.interfaceName ?? "en1"
+      let power = iface.powerOn()
+      let ssid = iface.ssid()
+      let ip = Self.ipv4Address(for: name)
+      let rssiVal = iface.rssiValue()
+      let rssi: Int? = rssiVal != 0 ? rssiVal : nil
+      let band: String?
+      if let ch = iface.wlanChannel() {
+        switch ch.channelBand {
+        case .band5GHz: band = "5 GHz"
+        case .band6GHz: band = "6 GHz"
+        case .band2GHz: band = "2.4 GHz"
+        default: band = nil
+        }
+      } else {
+        band = nil
+      }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.interfaceName = name
+        self.poweredOn = power
+        self.currentSSID = ssid
+        self.currentIP = ip
+        self.currentRSSI = rssi
+        self.currentBand = band
+      }
     }
   }
 
@@ -192,13 +205,6 @@ struct WiFiNetworkItem: Identifiable, Equatable {
   }
 
   func scanNetworks() {
-    refreshSummary()
-    guard poweredOn else {
-      networks = []
-      statusMessage = L("Wi-Fi 已关闭，请先开启 Wi-Fi")
-      clampSelection()
-      return
-    }
     guard !scanning else { return }
     scanning = true
     statusMessage = L("正在扫描附近 Wi-Fi 网络…")
@@ -209,6 +215,16 @@ struct WiFiNetworkItem: Identifiable, Equatable {
         DispatchQueue.main.async {
           self?.scanning = false
           self?.statusMessage = L("未检测到本机 Wi-Fi 网卡")
+        }
+        return
+      }
+      guard iface.powerOn() else {
+        DispatchQueue.main.async {
+          self?.scanning = false
+          self?.poweredOn = false
+          self?.networks = []
+          self?.statusMessage = L("Wi-Fi 已关闭，请先开启 Wi-Fi")
+          self?.clampSelection()
         }
         return
       }
@@ -224,7 +240,7 @@ struct WiFiNetworkItem: Identifiable, Equatable {
             bestBySSID[ssid] = net
           }
         }
-        let items: [WiFiNetworkItem] = bestBySSID.values.compactMap { net in
+        var items: [WiFiNetworkItem] = bestBySSID.values.compactMap { net in
           guard let ssid = net.ssid, !ssid.isEmpty else { return nil }
           let secured = !net.supportsSecurity(.none)
           let band: String
@@ -242,10 +258,18 @@ struct WiFiNetworkItem: Identifiable, Equatable {
             isSaved: preferred.contains(ssid),
             bandLabel: band
           )
-        }.sorted { lhs, rhs in
+        }
+        var profilerActiveSSID: String? = activeSSID
+        if items.isEmpty {
+          let fallback = Self.scanViaSystemProfiler(interfaceName: ifaceName, preferred: preferred, fallbackRSSI: iface.rssiValue())
+          items = fallback.networks
+          if profilerActiveSSID == nil { profilerActiveSSID = fallback.currentSSID }
+        }
+        items.sort { lhs, rhs in
           if lhs.isCurrent != rhs.isCurrent { return lhs.isCurrent }
           if lhs.isSaved != rhs.isSaved { return lhs.isSaved }
-          return lhs.rssi > rhs.rssi
+          if lhs.rssi != rhs.rssi { return lhs.rssi > rhs.rssi }
+          return lhs.ssid.localizedStandardCompare(rhs.ssid) == .orderedAscending
         }
         DispatchQueue.main.async {
           guard let self else { return }
@@ -253,6 +277,9 @@ struct WiFiNetworkItem: Identifiable, Equatable {
           self.savedSSIDs = preferred
           self.scannedCWNetworks = bestBySSID
           self.networks = items
+          if let profilerActiveSSID, !profilerActiveSSID.isEmpty {
+            self.currentSSID = profilerActiveSSID
+          }
           self.refreshSummary()
           self.statusMessage = items.isEmpty ? L("未发现附近 Wi-Fi 网络") : L("已发现 \(items.count) 个附近网络")
           self.clampSelection()
@@ -333,6 +360,84 @@ struct WiFiNetworkItem: Identifiable, Equatable {
     }
   }
 
+  private nonisolated static func scanViaSystemProfiler(
+    interfaceName: String,
+    preferred: Set<String>,
+    fallbackRSSI: Int
+  ) -> (currentSSID: String?, networks: [WiFiNetworkItem]) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+    process.arguments = ["SPAirPortDataType", "-json"]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = Pipe()
+    do {
+      try process.run()
+      process.waitUntilExit()
+      let data = pipe.fileHandleForReading.readDataToEndOfFile()
+      guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let entries = root["SPAirPortDataType"] as? [[String: Any]],
+        let first = entries.first,
+        let interfaces = first["spairport_airport_interfaces"] as? [[String: Any]]
+      else { return (nil, []) }
+      let iface = interfaces.first(where: { ($0["_name"] as? String) == interfaceName }) ?? interfaces.first
+      guard let iface else { return (nil, []) }
+      let currentInfo = iface["spairport_current_network_information"] as? [String: Any]
+      let currentName = (currentInfo?["_name"] as? String).flatMap { $0 == "<redacted>" || $0.isEmpty ? nil : $0 }
+      var bySSID: [String: WiFiNetworkItem] = [:]
+      func parseBand(_ channelStr: String?) -> String {
+        guard let c = channelStr?.lowercased() else { return "" }
+        if c.contains("6ghz") { return "6G" }
+        if c.contains("5ghz") { return "5G" }
+        if c.contains("2ghz") { return "2.4G" }
+        return ""
+      }
+      func parseRSSI(_ raw: Any?, defaultValue: Int) -> Int {
+        if let s = raw as? String {
+          if let first = s.split(separator: " ").first, let v = Int(first) { return v }
+        } else if let v = raw as? Int { return v }
+        return defaultValue
+      }
+      if let currentInfo, let currentName {
+        let sec = (currentInfo["spairport_security_mode"] as? String ?? "").lowercased()
+        let rssi = parseRSSI(currentInfo["spairport_signal_noise"], defaultValue: fallbackRSSI != 0 ? fallbackRSSI : -55)
+        bySSID[currentName] = WiFiNetworkItem(
+          ssid: currentName,
+          rssi: rssi,
+          isSecured: !sec.contains("none") && !sec.contains("open"),
+          isCurrent: true,
+          isSaved: preferred.contains(currentName),
+          bandLabel: parseBand(currentInfo["spairport_network_channel"] as? String)
+        )
+      }
+      if let others = iface["spairport_airport_other_local_wireless_networks"] as? [[String: Any]] {
+        for net in others {
+          guard let ssid = net["_name"] as? String, !ssid.isEmpty, ssid != "<redacted>" else { continue }
+          let sec = (net["spairport_security_mode"] as? String ?? "").lowercased()
+          let band = parseBand(net["spairport_network_channel"] as? String)
+          let rssi = parseRSSI(net["spairport_signal_noise"], defaultValue: -65)
+          let candidate = WiFiNetworkItem(
+            ssid: ssid,
+            rssi: rssi,
+            isSecured: !sec.contains("none") && !sec.contains("open"),
+            isCurrent: currentName == ssid,
+            isSaved: preferred.contains(ssid),
+            bandLabel: band
+          )
+          if let existing = bySSID[ssid] {
+            if candidate.isCurrent || (candidate.bandLabel == "5G" && existing.bandLabel != "5G") || candidate.rssi > existing.rssi {
+              bySSID[ssid] = candidate
+            }
+          } else {
+            bySSID[ssid] = candidate
+          }
+        }
+      }
+      return (currentName, Array(bySSID.values))
+    } catch {
+      return (nil, [])
+    }
+  }
   private nonisolated static func loadPreferredSSIDs(interfaceName: String) -> Set<String> {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
@@ -367,7 +472,7 @@ struct WiFiNetworkItem: Identifiable, Equatable {
     }
   }
 
-  private static func ipv4Address(for interfaceName: String) -> String? {
+  private nonisolated static func ipv4Address(for interfaceName: String) -> String? {
     var addrList: UnsafeMutablePointer<ifaddrs>?
     guard getifaddrs(&addrList) == 0, let first = addrList else { return nil }
     defer { freeifaddrs(addrList) }

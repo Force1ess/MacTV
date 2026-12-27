@@ -4,20 +4,20 @@ import Foundation
 import MTVCore
 import SwiftUI
 
-struct BluetoothDeviceItem: Identifiable, Equatable {
+struct BluetoothDeviceItem: Identifiable, Equatable, Sendable {
   let address: String
   let name: String
   let isConnected: Bool
   let isPaired: Bool
-  let majorClass: BluetoothDeviceClassMajor
-  let minorClass: BluetoothDeviceClassMinor
+  let symbol: String
   let rssi: Int?
 
   var id: String { address }
-  var symbol: String {
-    switch majorClass {
+
+  static func symbolFor(major: BluetoothDeviceClassMajor, minor: BluetoothDeviceClassMinor) -> String {
+    switch major {
     case BluetoothDeviceClassMajor(kBluetoothDeviceClassMajorAudio):
-      switch minorClass {
+      switch minor {
       case BluetoothDeviceClassMinor(kBluetoothDeviceClassMinorAudioHeadphones),
            BluetoothDeviceClassMinor(kBluetoothDeviceClassMinorAudioHandsFree):
         return "headphones"
@@ -25,14 +25,14 @@ struct BluetoothDeviceItem: Identifiable, Equatable {
         return "hifispeaker.fill"
       }
     case BluetoothDeviceClassMajor(kBluetoothDeviceClassMajorPeripheral):
-      let lowBits = minorClass & 0x3C
+      let lowBits = minor & 0x3C
       if lowBits == BluetoothDeviceClassMinor(kBluetoothDeviceClassMinorPeripheral1Keyboard) {
         return "keyboard"
       }
       if lowBits == BluetoothDeviceClassMinor(kBluetoothDeviceClassMinorPeripheral1Pointing) {
         return "computermouse"
       }
-      let sub = minorClass & 0x0F
+      let sub = minor & 0x0F
       if sub == BluetoothDeviceClassMinor(kBluetoothDeviceClassMinorPeripheral2Gamepad)
         || sub == BluetoothDeviceClassMinor(kBluetoothDeviceClassMinorPeripheral2Joystick) {
         return "gamecontroller.fill"
@@ -49,6 +49,29 @@ struct BluetoothDeviceItem: Identifiable, Equatable {
       return "dot.radiowaves.left.and.right"
     }
   }
+
+  static func symbolForMinorType(_ minorType: String?, name: String) -> String {
+    let text = ((minorType ?? "") + " " + name).lowercased()
+    if text.contains("headphone") || text.contains("airpods") || text.contains("earbud") || text.contains("耳机") {
+      return "headphones"
+    }
+    if text.contains("speaker") || text.contains("音箱") || text.contains("homepod") {
+      return "hifispeaker.fill"
+    }
+    if text.contains("keyboard") || text.contains("键盘") {
+      return "keyboard"
+    }
+    if text.contains("trackpad") || text.contains("mouse") || text.contains("鼠标") {
+      return "computermouse"
+    }
+    if text.contains("gamepad") || text.contains("controller") || text.contains("dualsense") || text.contains("xbox") || text.contains("手柄") {
+      return "gamecontroller.fill"
+    }
+    if text.contains("remote") || text.contains("遥控") {
+      return "appletvremote.gen4.fill"
+    }
+    return "dot.radiowaves.left.and.right"
+  }
 }
 
 @MainActor final class BluetoothController: NSObject, ObservableObject, IOBluetoothDeviceInquiryDelegate, IOBluetoothDevicePairDelegate {
@@ -58,6 +81,7 @@ struct BluetoothDeviceItem: Identifiable, Equatable {
   @Published private(set) var pairedDevices: [BluetoothDeviceItem] = []
   @Published private(set) var discoveredDevices: [BluetoothDeviceItem] = []
   @Published private(set) var scanning = false
+  @Published private(set) var refreshing = false
   @Published private(set) var busyAddress: String?
   @Published var statusMessage: String?
 
@@ -65,6 +89,7 @@ struct BluetoothDeviceItem: Identifiable, Equatable {
   private var activePair: IOBluetoothDevicePair?
   private var deviceRefs: [String: IOBluetoothDevice] = [:]
   private let ioQueue = DispatchQueue(label: "local.mtv.bluetooth", qos: .userInitiated)
+  private let profilerQueue = DispatchQueue(label: "local.mtv.bluetooth.profiler", qos: .userInitiated)
 
   enum RowItem: Equatable {
     case scanToggle
@@ -87,47 +112,69 @@ struct BluetoothDeviceItem: Identifiable, Equatable {
     return connected > 0 ? L("已连接 \(connected) 台") : L("已开启")
   }
 
-  func refreshSummary() {
-    let state = IOBluetoothHostController.default()?.powerState
-    poweredOn = state == kBluetoothHCIPowerStateON
-    let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
-    var refs: [String: IOBluetoothDevice] = [:]
-    var items: [BluetoothDeviceItem] = []
-    for device in paired {
-      guard let addr = device.addressString, !addr.isEmpty else { continue }
-      refs[addr] = device
-      let rawName = (device.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      let rawRSSI = Int(device.rawRSSI())
-      items.append(BluetoothDeviceItem(
-        address: addr,
-        name: rawName.isEmpty ? addr : rawName,
-        isConnected: device.isConnected(),
-        isPaired: true,
-        majorClass: device.deviceClassMajor,
-        minorClass: device.deviceClassMinor,
-        rssi: rawRSSI != 127 && rawRSSI != 0 ? rawRSSI : nil
-      ))
+  /// Safe, non-blocking refresh: reads paired Bluetooth devices off the main thread via system_profiler
+  /// (never deadlocks main thread on IOBluetoothCoreBluetoothCoordinator TCC semaphore!).
+  func refreshSummary(useIOBluetooth: Bool = false) {
+    guard !refreshing else { return }
+    refreshing = true
+    profilerQueue.async { [weak self] in
+      let snapshot = Self.readSystemProfilerSnapshot()
+      DispatchQueue.main.async {
+        guard let self else { return }
+        if let snapshot {
+          self.poweredOn = snapshot.poweredOn
+          self.applyPairedDevices(snapshot.devices)
+        }
+        self.refreshing = false
+      }
     }
-    items.sort { lhs, rhs in
+    if useIOBluetooth {
+      ioQueue.async { [weak self] in
+        let state = IOBluetoothHostController.default()?.powerState
+        let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
+        var items: [BluetoothDeviceItem] = []
+        var refs: [String: IOBluetoothDevice] = [:]
+        for device in paired {
+          guard let addr = device.addressString, !addr.isEmpty else { continue }
+          refs[addr.uppercased()] = device
+          let rawName = (device.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+          let rawRSSI = Int(device.rawRSSI())
+          items.append(BluetoothDeviceItem(
+            address: addr.uppercased(),
+            name: rawName.isEmpty ? addr : rawName,
+            isConnected: device.isConnected(),
+            isPaired: true,
+            symbol: BluetoothDeviceItem.symbolFor(major: device.deviceClassMajor, minor: device.deviceClassMinor),
+            rssi: rawRSSI != 127 && rawRSSI != 0 ? rawRSSI : nil
+          ))
+        }
+        DispatchQueue.main.async {
+          guard let self else { return }
+          if let state { self.poweredOn = state == kBluetoothHCIPowerStateON }
+          for (k, v) in refs { self.deviceRefs[k] = v }
+          if !items.isEmpty { self.applyPairedDevices(items) }
+        }
+      }
+    }
+  }
+
+  private func applyPairedDevices(_ incoming: [BluetoothDeviceItem]) {
+    let sorted = incoming.sorted { lhs, rhs in
       if lhs.isConnected != rhs.isConnected { return lhs.isConnected }
       return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
     }
-    for (addr, dev) in deviceRefs where refs[addr] == nil {
-      refs[addr] = dev
-    }
-    deviceRefs = refs
-    pairedDevices = items
-    let pairedAddrs = Set(items.map(\.address))
-    discoveredDevices.removeAll { pairedAddrs.contains($0.address) }
+    pairedDevices = sorted
+    let pairedAddrs = Set(sorted.map { $0.address.uppercased() })
+    discoveredDevices.removeAll { pairedAddrs.contains($0.address.uppercased()) }
     clampSelection()
   }
 
   func present() {
     statusMessage = nil
-    refreshSummary()
     selection = pairedDevices.isEmpty ? 0 : 3
     clampSelection()
     isPresented = true
+    refreshSummary(useIOBluetooth: true)
   }
 
   func close() {
@@ -157,8 +204,8 @@ struct BluetoothDeviceItem: Identifiable, Equatable {
     case .scanToggle:
       if scanning { stopScan() } else { startScan() }
     case .refresh:
-      statusMessage = L("已刷新设备列表")
-      refreshSummary()
+      statusMessage = L("正在刷新蓝牙设备列表…")
+      refreshSummary(useIOBluetooth: true)
     case .openSystemSettings:
       if let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") {
         NSWorkspace.shared.open(url)
@@ -179,15 +226,21 @@ struct BluetoothDeviceItem: Identifiable, Equatable {
     stopScan()
     discoveredDevices = []
     statusMessage = L("正在扫描附近蓝牙设备（约 10 秒）…")
-    let inq = IOBluetoothDeviceInquiry(delegate: self)
-    inq?.inquiryLength = 10
-    inq?.updateNewDeviceNames = true
-    let result = inq?.start() ?? kIOReturnError
-    if result == kIOReturnSuccess {
-      inquiry = inq
-      scanning = true
-    } else {
-      statusMessage = L("无法启动蓝牙扫描（错误码 \(result)），请检查系统蓝牙权限")
+    scanning = true
+    ioQueue.async { [weak self] in
+      guard let self else { return }
+      let inq = IOBluetoothDeviceInquiry(delegate: self)
+      inq?.inquiryLength = 10
+      inq?.updateNewDeviceNames = true
+      let result = inq?.start() ?? kIOReturnError
+      DispatchQueue.main.async {
+        if result == kIOReturnSuccess {
+          self.inquiry = inq
+        } else {
+          self.scanning = false
+          self.statusMessage = L("无法启动蓝牙扫描（错误码 \(result)），请检查系统蓝牙权限")
+        }
+      }
     }
   }
 
@@ -202,20 +255,25 @@ struct BluetoothDeviceItem: Identifiable, Equatable {
 
   private func toggleConnection(_ item: BluetoothDeviceItem) {
     guard busyAddress == nil else { return }
-    guard let device = deviceRefs[item.address] ?? IOBluetoothDevice(addressString: item.address) else {
-      statusMessage = L("找不到该蓝牙设备")
-      return
-    }
-    deviceRefs[item.address] = device
     busyAddress = item.address
     let disconnect = item.isConnected
     statusMessage = disconnect ? L("正在断开 \(item.name)…") : L("正在连接 \(item.name)…")
+    let existingRef = deviceRefs[item.address.uppercased()]
     ioQueue.async { [weak self] in
+      let device = existingRef ?? IOBluetoothDevice(addressString: item.address)
+      guard let device else {
+        DispatchQueue.main.async {
+          self?.busyAddress = nil
+          self?.statusMessage = L("找不到该蓝牙设备")
+        }
+        return
+      }
       let status: IOReturn = disconnect ? device.closeConnection() : device.openConnection()
       DispatchQueue.main.async {
         guard let self else { return }
+        self.deviceRefs[item.address.uppercased()] = device
         self.busyAddress = nil
-        self.refreshSummary()
+        self.refreshSummary(useIOBluetooth: true)
         if status == kIOReturnSuccess {
           self.statusMessage = disconnect ? L("已断开 \(item.name)") : L("已连接 \(item.name)")
         } else {
@@ -229,22 +287,77 @@ struct BluetoothDeviceItem: Identifiable, Equatable {
 
   private func pairDevice(_ item: BluetoothDeviceItem) {
     guard busyAddress == nil else { return }
-    guard let device = deviceRefs[item.address] ?? IOBluetoothDevice(addressString: item.address) else {
-      statusMessage = L("找不到该蓝牙设备")
-      return
-    }
     stopScan()
-    deviceRefs[item.address] = device
     busyAddress = item.address
     statusMessage = L("正在与 \(item.name) 配对…")
-    let pair = IOBluetoothDevicePair(device: device)
-    pair?.delegate = self
-    let status = pair?.start() ?? kIOReturnError
-    if status == kIOReturnSuccess {
-      activePair = pair
-    } else {
-      busyAddress = nil
-      statusMessage = L("发起配对失败（错误码 \(status)），可点击「系统蓝牙设置」完成配对")
+    let existingRef = deviceRefs[item.address.uppercased()]
+    ioQueue.async { [weak self] in
+      guard let self else { return }
+      let device = existingRef ?? IOBluetoothDevice(addressString: item.address)
+      guard let device else {
+        DispatchQueue.main.async {
+          self.busyAddress = nil
+          self.statusMessage = L("找不到该蓝牙设备")
+        }
+        return
+      }
+      let pair = IOBluetoothDevicePair(device: device)
+      pair?.delegate = self
+      let status = pair?.start() ?? kIOReturnError
+      DispatchQueue.main.async {
+        self.deviceRefs[item.address.uppercased()] = device
+        if status == kIOReturnSuccess {
+          self.activePair = pair
+        } else {
+          self.busyAddress = nil
+          self.statusMessage = L("发起配对失败（错误码 \(status)），可点击「系统蓝牙设置」完成配对")
+        }
+      }
+    }
+  }
+
+  private nonisolated static func readSystemProfilerSnapshot() -> (poweredOn: Bool, devices: [BluetoothDeviceItem])? {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+    process.arguments = ["SPBluetoothDataType", "-json"]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = Pipe()
+    do {
+      try process.run()
+      process.waitUntilExit()
+      let data = pipe.fileHandleForReading.readDataToEndOfFile()
+      guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let entries = root["SPBluetoothDataType"] as? [[String: Any]],
+        let first = entries.first else { return nil }
+      let controller = first["controller_properties"] as? [String: Any]
+      let stateRaw = (controller?["controller_state"] as? String ?? "").lowercased()
+      let powered = stateRaw.isEmpty ? true : stateRaw.contains("on")
+      var devices: [BluetoothDeviceItem] = []
+      func parseList(_ raw: Any?, connected: Bool) {
+        guard let list = raw as? [[String: [String: Any]]] else { return }
+        for entry in list {
+          for (name, info) in entry {
+            let addr = ((info["device_address"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard !addr.isEmpty else { continue }
+            let minor = info["device_minorType"] as? String
+            let rssiVal = (info["device_rssi"] as? Int) ?? (info["device_rssi"] as? String).flatMap(Int.init)
+            devices.append(BluetoothDeviceItem(
+              address: addr,
+              name: name,
+              isConnected: connected,
+              isPaired: true,
+              symbol: BluetoothDeviceItem.symbolForMinorType(minor, name: name),
+              rssi: rssiVal
+            ))
+          }
+        }
+      }
+      parseList(first["device_connected"], connected: true)
+      parseList(first["device_not_connected"], connected: false)
+      return (powered, devices)
+    } catch {
+      return nil
     }
   }
 
@@ -252,22 +365,22 @@ struct BluetoothDeviceItem: Identifiable, Equatable {
 
   nonisolated func deviceInquiryDeviceFound(_ sender: IOBluetoothDeviceInquiry!, device: IOBluetoothDevice!) {
     guard let device, let addr = device.addressString, !addr.isEmpty else { return }
+    let upper = addr.uppercased()
     let rawName = (device.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let rawRSSI = Int(device.rawRSSI())
     let item = BluetoothDeviceItem(
-      address: addr,
-      name: rawName.isEmpty ? addr : rawName,
+      address: upper,
+      name: rawName.isEmpty ? upper : rawName,
       isConnected: device.isConnected(),
       isPaired: device.isPaired(),
-      majorClass: device.deviceClassMajor,
-      minorClass: device.deviceClassMinor,
+      symbol: BluetoothDeviceItem.symbolFor(major: device.deviceClassMajor, minor: device.deviceClassMinor),
       rssi: rawRSSI != 127 && rawRSSI != 0 ? rawRSSI : nil
     )
     Task { @MainActor [weak self] in
       guard let self else { return }
-      self.deviceRefs[addr] = device
-      if self.pairedDevices.contains(where: { $0.address == addr }) { return }
-      if let idx = self.discoveredDevices.firstIndex(where: { $0.address == addr }) {
+      self.deviceRefs[upper] = device
+      if self.pairedDevices.contains(where: { $0.address.uppercased() == upper }) { return }
+      if let idx = self.discoveredDevices.firstIndex(where: { $0.address.uppercased() == upper }) {
         self.discoveredDevices[idx] = item
       } else {
         self.discoveredDevices.append(item)
@@ -311,14 +424,14 @@ struct BluetoothDeviceItem: Identifiable, Equatable {
       guard let self else { return }
       self.activePair = nil
       self.busyAddress = nil
-      self.refreshSummary()
+      self.refreshSummary(useIOBluetooth: true)
       if error == kIOReturnSuccess {
         self.statusMessage = L("已配对 \(name)，正在连接…")
         if let device, !device.isConnected() {
           self.ioQueue.async {
             _ = device.openConnection()
             DispatchQueue.main.async {
-              self.refreshSummary()
+              self.refreshSummary(useIOBluetooth: true)
               self.statusMessage = L("已配对并连接 \(name)")
             }
           }
@@ -355,7 +468,7 @@ struct BluetoothPanel: View {
             symbol: controller.scanning ? "stop.circle" : "magnifyingglass",
             busy: controller.scanning
           )
-          actionPill(index: 1, title: L("刷新"), symbol: "arrow.clockwise", busy: false)
+          actionPill(index: 1, title: L("刷新"), symbol: "arrow.clockwise", busy: controller.refreshing)
           actionPill(index: 2, title: L("系统蓝牙设置"), symbol: "gearshape", busy: false)
           Spacer(minLength: 0)
         }
@@ -374,10 +487,12 @@ struct BluetoothPanel: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.secondary)
               if controller.pairedDevices.isEmpty {
-                Text(L("暂无已配对蓝牙设备"))
-                  .font(.system(size: 16))
-                  .foregroundStyle(.secondary)
-                  .padding(.vertical, 10)
+                HStack(spacing: 10) {
+                  if controller.refreshing { ProgressView().controlSize(.small) }
+                  Text(controller.refreshing ? L("正在读取已配对设备…") : L("暂无已配对蓝牙设备"))
+                    .font(.system(size: 16))
+                    .foregroundStyle(.secondary)
+                }.padding(.vertical, 10)
               } else {
                 VStack(spacing: 8) {
                   ForEach(Array(controller.pairedDevices.enumerated()), id: \.element.id) { idx, device in

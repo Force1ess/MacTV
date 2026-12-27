@@ -218,7 +218,7 @@ private actor MPVWorker {
           await priorShutdown.value
           if fullscreen {
             // Let macOS finish tearing down the previous fullscreen Space before opening the next MPV window.
-            try? await Task.sleep(for: .milliseconds(180))
+            try? await Task.sleep(for: .milliseconds(450))
           }
         }
         try Task.checkCancellation()
@@ -257,7 +257,7 @@ private actor MPVWorker {
           if !mediaOpened, ProcessInfo.processInfo.systemUptime - openingStarted > 15 {
             throw MTVError.message("The player could not open this media stream in time.")
           }
-          if fullscreen, fullscreenReassertAttempts < 3, let found = window,
+          if fullscreen, fullscreenReassertAttempts < 4, let found = window,
             !found.styleMask.contains(.fullScreen),
             ProcessInfo.processInfo.systemUptime - openingStarted > Double(fullscreenReassertAttempts + 1) * 0.6,
             found.frame.width < screenFrame.width * 0.9 || found.frame.height < screenFrame.height * 0.9 {

@@ -1270,7 +1270,15 @@ struct DetailView: View {
       let hasShelf = model.detailShelf.hasShelfItems || model.detailShelf.loading
       VStack(alignment: .leading, spacing: hasShelf ? 14 : 22) {
         Spacer(minLength: hasShelf ? 24 : 40)
-        Text(model.sourceTitle(for: item)).font(.system(size: 15, weight: .semibold))
+        let eyebrow: String = {
+          let source = model.sourceTitle(for: item)
+          if let seriesTitle = model.detailShelf.seriesItem?.title,
+            !seriesTitle.isEmpty, seriesTitle != item.title {
+            return source + " · " + seriesTitle
+          }
+          return source
+        }()
+        Text(eyebrow).font(.system(size: 15, weight: .semibold))
           .foregroundStyle(.white.opacity(0.7))
         Text(item.title).font(.system(size: hasShelf ? 44 : 56, weight: .bold)).tracking(hasShelf ? -1.2 : -1.8)
           .lineLimit(2).minimumScaleFactor(0.7).allowsTightening(true).frame(
@@ -1329,17 +1337,13 @@ struct DetailView: View {
           )
           .tvPointerFocus { model.detailShelf.focusedRegion = .actions; model.detailAction = index }
     } else if control == .close {
-      Button { model.performDetailControl(control, item: item) } label: {
-            Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).frame(
-              width: 60, height: 60
-            ).background(.ultraThinMaterial, in: Circle())
-          }.buttonStyle(.plain).focusable(false).accessibilityLabel(L("返回"))
-            .overlay(
-              Circle().strokeBorder(
-                .white.opacity(model.detailShelf.focusedRegion == .actions && model.detailAction == index ? 1 : 0),
-                lineWidth: 2)
-            )
-            .tvPointerFocus { model.detailShelf.focusedRegion = .actions; model.detailAction = index }
+      TVButton(selected: model.detailShelf.focusedRegion == .actions && model.detailAction == index,
+        action: { model.detailShelf.focusedRegion = .actions; model.performDetailControl(control, item: item) },
+        hover: { model.detailShelf.focusedRegion = .actions; model.detailAction = index }) {
+        Label(L("返回"), systemImage: "arrow.uturn.backward")
+          .font(.system(size: 18, weight: .medium))
+          .padding(.horizontal, 20).padding(.vertical, 16)
+      }
     } else {
       TVButton(selected: model.detailShelf.focusedRegion == .actions && model.detailAction == index, action: { model.detailShelf.focusedRegion = .actions; model.performDetailControl(control, item: item) },
         hover: { model.detailShelf.focusedRegion = .actions; model.detailAction = index }) {
@@ -1356,7 +1360,7 @@ struct DetailView: View {
     }
   }
   var backdrops: [String] {
-    guard let address = item.poster, let url = URL(string: address) else { return [] }
+    guard let address = item.poster ?? item.localMetadata?.seriesPoster, let url = URL(string: address) else { return [] }
     return url.isFileURL
       ? LocalArtworkCandidates.backdrops(in: url.deletingLastPathComponent()).map(\.absoluteString)
       : [address]

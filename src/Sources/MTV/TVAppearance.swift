@@ -40,23 +40,34 @@ extension View { func tvGlass(radius: CGFloat = 28) -> some View { modifier(TVGl
 struct TVPopupBackdrop: View {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   var body: some View {
-    Color.black.opacity(reduceTransparency ? 0.55 : 0.24).ignoresSafeArea()
+    Color.black.opacity(reduceTransparency ? 0.78 : 0.64).ignoresSafeArea()
   }
 }
 
 private struct TVPopupSurface: ViewModifier {
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.tvGlassEnabled) private var glassEnabled
   let radius: CGFloat
   @ViewBuilder func body(content: Content) -> some View {
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    let fill = colorScheme == .dark ? Color(white: 0.11).opacity(0.94) : Color(white: 0.96).opacity(0.95)
+    let border = colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)
     if !glassEnabled || reduceTransparency {
-      content.background(TVPalette.surface, in: shape)
-    } else if #available(macOS 26, *) {
-      content.glassEffect(.regular, in: shape)
+      content
+        .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
+        .background(fill, in: shape)
+        .overlay(shape.strokeBorder(border, lineWidth: 1))
+        .shadow(color: .black.opacity(0.42), radius: 28, y: 14)
     } else {
-      content.background(.regularMaterial, in: shape)
-        .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
+      content
+        .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
+        .background {
+          shape.fill(fill)
+            .background(.ultraThinMaterial, in: shape)
+        }
+        .overlay(shape.strokeBorder(border, lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 32, y: 14)
     }
   }
 }

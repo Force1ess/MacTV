@@ -412,6 +412,9 @@ struct DetailCollectionShelfView: View {
               .padding(.horizontal, 4)
               .padding(.vertical, 8)
             }
+            .onAppear {
+              proxy.scrollTo(shelf.focusedEpisodeIndex, anchor: .center)
+            }
             .onChange(of: shelf.focusedEpisodeIndex) { _, idx in
               withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                 proxy.scrollTo(idx, anchor: .center)
