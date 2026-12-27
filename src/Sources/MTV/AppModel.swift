@@ -292,8 +292,12 @@ struct LibraryScanObservation: Codable {
   private var bilibiliLastSearch = ""
   var hasBilibiliTabs: Bool { section == .bilibili && activePlugin?.id == "mtv.bilibili" }
   var isRetroArchModule: Bool { section == .bilibili && activePlugin?.id == "mtv.retroarch" }
-  var moduleIsStreamlined: Bool { section == .bilibili && (activePlugin?.id == "mtv.bilibili" || activePlugin?.id == "mtv.quark") }
-  var moduleHasToolbarRow: Bool { section != .bilibili || !moduleIsStreamlined || !modulePath.isEmpty }
+  var isPhotosModule: Bool { section == .bilibili && activePlugin?.manifest.nativeLibraries?.contains("photos") == true }
+  var isMusicModule: Bool { section == .bilibili && activePlugin?.manifest.nativeLibraries?.contains("music") == true }
+  var moduleIsStreamlined: Bool {
+    section == .bilibili && (activePlugin?.id == "mtv.bilibili" || activePlugin?.id == "mtv.quark" || isPhotosModule || isMusicModule)
+  }
+  var moduleHasToolbarRow: Bool { section != .bilibili || !moduleIsStreamlined }
   var retroArchSystems: [String] { [""] + retroArchSnapshot.systems }
   var hasRetroArchSystemTabs: Bool { isRetroArchModule && !retroArchSnapshot.systems.isEmpty }
   var hasModuleSubnavigation: Bool { hasBilibiliTabs || (section == .bilibili && (activePlugin?.id == "mtv.quark" || activePlugin?.id == "mtv.retroarch")) }
@@ -348,17 +352,22 @@ struct LibraryScanObservation: Codable {
   @Published var search = ""
   weak var systemTextView: MTVSystemTextView?
   @Published var keyboardSession = UUID()
+  enum InputBarFocus: Equatable { case none, textField, microphone }
   @Published var keyboardVisible = false {
     didSet {
       if keyboardVisible && !oldValue {
         keyboardSession = UUID()
-        keyboardUsesOnScreenPad = CommandLine.arguments.contains("--ui-smoke")
+        keyboardUsesOnScreenPad = true
         phoneInputActionIndex = 0
+        inputBarFocus = .none
+        inputCursorOffset = inputText.count
       }
     }
   }
-  @Published var keyboardUsesOnScreenPad = CommandLine.arguments.contains("--ui-smoke")
+  @Published var keyboardUsesOnScreenPad = true
   @Published var phoneInputActionIndex = 0
+  @Published var inputBarFocus: InputBarFocus = .none
+  @Published var inputCursorOffset: Int = 0
   @Published private(set) var textEntryTarget: TextEntryTarget = .search {
     didSet { keyboardSession = UUID() }
   }
@@ -690,7 +699,10 @@ struct LibraryScanObservation: Codable {
     guard let parent = libraryPath.last else { return libraryCatalog.root }
     return libraryCatalog.displayedChildren(of: parent)
   }
-  var gridColumns: Int { (section == .bilibili && !isRetroArchModule) || (section == .library && !libraryPath.isEmpty) ? 4 : 6 }
+  var gridColumns: Int {
+    if isPhotosModule && !modulePath.isEmpty && visibleItems.allSatisfy({ !$0.isFolder }) { return 5 }
+    return (section == .bilibili && !isRetroArchModule) || (section == .library && !libraryPath.isEmpty) ? 4 : 6
+  }
   var mediaRows: [[MediaItem]] {
     let items = visibleItems
     let columns = gridColumns
@@ -1737,7 +1749,7 @@ struct LibraryScanObservation: Codable {
     } else if hasRetroArchSystemTabs, wasNavigation, dy > 0 {
       let currentIdx = retroArchSystems.firstIndex(of: retroArchSelectedSystem) ?? 0
       focus.select(row: bilibiliChannelRow, column: currentIdx)
-    } else if hasModuleSubnavigation, !hasBilibiliTabs, !hasRetroArchSystemTabs, wasNavigation, dy > 0,
+    } else if (hasModuleSubnavigation || moduleIsStreamlined), !hasBilibiliTabs, !hasRetroArchSystemTabs, wasNavigation, dy > 0,
       focus.rows.indices.contains(mediaFocusOffset) {
       focus.select(row: mediaFocusOffset, column: 0)
     } else {
@@ -2029,16 +2041,21 @@ struct LibraryScanObservation: Codable {
     guard let plugin = activePlugin, plugin.id == item.source, let reference = item.reference, let kind = item.kind else { return }
     if kind == .photo, plugin.manifest.nativeLibraries?.contains("photos") == true {
       stopPlayback()
-      let requestID = playbackRequestID
-      nativeMedia.openRemote(item,read:{ try await PhotoResources.read(owner:plugin.id,reference:reference) },failure:{ [weak self] error in
-        guard let self, self.activePlugin?.id == plugin.id, self.playbackRequestID == requestID else { return }
-        if case PhotoResources.Failure.mediaApprovalRequired(let owner, let host) = error {
-          self.nativeMedia.close()
-          self.mediaSessionConsent = MediaSessionConsent(requestID:requestID,pluginID:owner,host:host,item:item,fromBeginning:false)
-          self.mediaSessionConsentSelection = 1
-        }
-      })
       let peers = online.filter { $0.kind == .photo }
+      let idx = peers.firstIndex(where: { $0.id == item.id }) ?? 0
+      if reference.hasPrefix(ApplePhotosLibrary.prefix) {
+        nativeMedia.openApplePhoto(item, index: idx, total: peers.count)
+      } else {
+        let requestID = playbackRequestID
+        nativeMedia.openRemote(item,read:{ try await PhotoResources.read(owner:plugin.id,reference:reference) },failure:{ [weak self] error in
+          guard let self, self.activePlugin?.id == plugin.id, self.playbackRequestID == requestID else { return }
+          if case PhotoResources.Failure.mediaApprovalRequired(let owner, let host) = error {
+            self.nativeMedia.close()
+            self.mediaSessionConsent = MediaSessionConsent(requestID:requestID,pluginID:owner,host:host,item:item,fromBeginning:false)
+            self.mediaSessionConsentSelection = 1
+          }
+        })
+      }
       nativeMedia.onStep = { [weak self] step in
         guard let self, let current = self.nativeMedia.item, let index = peers.firstIndex(where:{$0.id==current.id}), peers.indices.contains(index+step) else { return }
         self.openNativeMedia(peers[index+step])
@@ -2097,11 +2114,6 @@ struct LibraryScanObservation: Codable {
         }
       }
       if item.source == "local" && !item.isFolder {
-        detailAction = 0
-        detail = item
-        return
-      }
-      if item.source == "mtv.bilibili" && !item.isFolder {
         detailAction = 0
         detail = item
         return
@@ -3033,9 +3045,30 @@ struct LibraryScanObservation: Codable {
     keyboardFocus = FocusGrid(rows: keyboardRows.map(\.count))
     keyboardVisible = true
   }
+  var inputCursorUTF16Offset: Int {
+    let clamped = min(max(0, inputCursorOffset), inputText.count)
+    let idx = inputText.index(inputText.startIndex, offsetBy: clamped)
+    return inputText.utf16.distance(from: inputText.startIndex, to: idx)
+  }
+  func insertAtCursor(_ text: String) {
+    guard !text.isEmpty else { return }
+    let clamped = min(max(0, inputCursorOffset), inputText.count)
+    let idx = inputText.index(inputText.startIndex, offsetBy: clamped)
+    inputText.insert(contentsOf: text, at: idx)
+    inputCursorOffset = clamped + text.count
+  }
+  func moveInputCursor(_ delta: Int) {
+    let clamped = min(max(0, inputCursorOffset), inputText.count)
+    if delta > 0 && clamped >= inputText.count && !keyboardSecret {
+      inputBarFocus = .microphone
+      return
+    }
+    inputCursorOffset = min(max(0, clamped + delta), inputText.count)
+  }
   func acceptSystemText(_ text: String) {
     guard keyboardVisible, !keyboardSecret else { return }
     inputText = text.components(separatedBy: .newlines).joined(separator: " ")
+    inputCursorOffset = inputText.count
     clearPinyin(); candidateFocus = false
   }
   func finishTextEntry(commit: Bool) {
@@ -3103,10 +3136,11 @@ struct LibraryScanObservation: Codable {
       uppercase.toggle()
       candidateFocus = false
     case "空格":
-      if chinese, !composing.isEmpty { commitCandidate() } else { inputText += " " }
+      if chinese, !composing.isEmpty { commitCandidate() } else { insertAtCursor(" ") }
     case "退格": backspace()
     case "清空":
       inputText = ""
+      inputCursorOffset = 0
       clearPinyin()
     case "听写": requestSystemDictation()
     case "完成":
@@ -3135,7 +3169,7 @@ struct LibraryScanObservation: Codable {
         insertPinyin(key.lowercased())
       } else {
         finishComposition()
-        inputText += uppercase ? key.uppercased() : key.lowercased()
+        insertAtCursor(uppercase ? key.uppercased() : key.lowercased())
       }
     }
   }
@@ -3153,13 +3187,18 @@ struct LibraryScanObservation: Codable {
     if !pinyin.state.input.isEmpty {
       applyPinyin(1, 0xff08)
     } else if !inputText.isEmpty {
-      inputText.removeLast()
+      let clamped = min(max(0, inputCursorOffset), inputText.count)
+      if clamped > 0 {
+        let idx = inputText.index(inputText.startIndex, offsetBy: clamped - 1)
+        inputText.remove(at: idx)
+        inputCursorOffset = clamped - 1
+      }
     }
   }
   private func applyPinyin(_ operation: Int32, _ argument: Int32 = 0) {
     do {
       let result = try pinyin.apply(operation, argument)
-      inputText += result.commit
+      insertAtCursor(result.commit)
       composing = result.preedit
       candidateIndex = 0
     } catch { notice = error.localizedDescription }
@@ -3412,41 +3451,10 @@ struct LibraryScanObservation: Codable {
       }
       return
     }
-    if keyboardVisible && !keyboardUsesOnScreenPad {
-      switch action {
-      case .back, .home:
-        finishTextEntry(commit: false)
-        rebuildFocus()
-      case .left, .up:
-        phoneInputActionIndex = max(0, phoneInputActionIndex - 1)
-      case .right, .down:
-        phoneInputActionIndex = min(1, phoneInputActionIndex + 1)
-      case .select:
-        if phoneInputActionIndex == 0 {
-          keyboardUsesOnScreenPad = true
-        } else {
-          finishTextEntry(commit: false)
-          rebuildFocus()
-        }
-      case .delete: backspace()
-      case .text(let text):
-        keyboardUsesOnScreenPad = true
-        if chinese, text.unicodeScalars.allSatisfy({ (65...90).contains($0.value) || (97...122).contains($0.value) || $0.value == 39 }) {
-          insertPinyin(text.lowercased())
-        } else {
-          finishComposition()
-          inputText += text
-        }
-      default: break
-      }
-      return
-    }
     if keyboardVisible {
       switch action {
-      case .back:
-        finishTextEntry(commit: false)
-        rebuildFocus()
-      case .delete: backspace()
+      case .delete:
+        backspace()
       case .text(let text):
         if chinese,
           text.unicodeScalars.allSatisfy({
@@ -3456,30 +3464,68 @@ struct LibraryScanObservation: Codable {
           insertPinyin(text.lowercased())
         } else {
           finishComposition()
-          inputText += text
+          insertAtCursor(text)
+        }
+      case .back:
+        if inputBarFocus == .textField, (!composing.isEmpty || !inputText.isEmpty) {
+          backspace()
+        } else {
+          finishTextEntry(commit: false)
+          rebuildFocus()
         }
       case .up:
-        if keyboardFocus.row == 0, !candidates.isEmpty {
-          candidateFocus = true
-        } else if !candidateFocus {
+        if inputBarFocus != .none {
+          break
+        } else if candidateFocus {
+          candidateFocus = false
+          inputBarFocus = .textField
+          inputCursorOffset = min(max(0, inputCursorOffset), inputText.count)
+        } else if keyboardFocus.row == 0 {
+          if !candidates.isEmpty {
+            candidateFocus = true
+          } else {
+            inputBarFocus = .textField
+            inputCursorOffset = min(max(0, inputCursorOffset), inputText.count)
+          }
+        } else {
           keyboardFocus.move(dx: 0, dy: -1)
         }
       case .down:
-        if candidateFocus { candidateFocus = false } else { keyboardFocus.move(dx: 0, dy: 1) }
+        if inputBarFocus != .none {
+          inputBarFocus = .none
+          if !candidates.isEmpty { candidateFocus = true }
+        } else if candidateFocus {
+          candidateFocus = false
+        } else {
+          keyboardFocus.move(dx: 0, dy: 1)
+        }
       case .left:
-        if candidateFocus {
+        if inputBarFocus == .microphone {
+          inputBarFocus = .textField
+          inputCursorOffset = inputText.count
+        } else if inputBarFocus == .textField {
+          moveInputCursor(-1)
+        } else if candidateFocus {
           candidateIndex = max(0, candidateIndex - 1)
         } else {
           keyboardFocus.move(dx: -1, dy: 0)
         }
       case .right:
-        if candidateFocus {
+        if inputBarFocus == .textField {
+          moveInputCursor(1)
+        } else if inputBarFocus == .microphone {
+          break
+        } else if candidateFocus {
           candidateIndex = min(max(0, candidateActions.count - 1), candidateIndex + 1)
         } else {
           keyboardFocus.move(dx: 1, dy: 0)
         }
       case .select:
-        if candidateFocus {
+        if inputBarFocus == .textField {
+          pressKey("完成")
+        } else if inputBarFocus == .microphone {
+          requestSystemDictation()
+        } else if candidateFocus {
           commitCandidate()
         } else {
           pressKey(keyboardRows[keyboardFocus.row][keyboardFocus.column])
@@ -3775,6 +3821,7 @@ struct LibraryScanObservation: Codable {
     case .back:
       if !backModuleFolder() && !backLibraryCollection() {
         if section == .library && returnToOverview { returnToOverview = false; presentLibraryOverview(reload: false) }
+        else if section == .bilibili, let id = activePlugin?.id, id != "mtv.bilibili", id != "mtv.quark" { navigate(.extensions) }
         else { navigate(.home) }
       }
     case .home: navigate(.home)

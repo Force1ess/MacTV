@@ -124,12 +124,18 @@ struct SystemTextInput: NSViewRepresentable {
   func updateNSView(_ scroll: NSScrollView, context: Context) {
     guard let view = scroll.documentView as? MTVSystemTextView else { return }
     view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
-    guard view.isCurrentTarget, !view.hasMarkedText(), view.string != model.inputText else { return }
-    view.updatingFromModel = true
-    view.string = model.inputText
-    view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
-    view.scrollRangeToVisible(view.selectedRange())
-    view.updatingFromModel = false
+    guard view.isCurrentTarget, !view.hasMarkedText() else { return }
+    let desiredLoc = min(model.inputCursorUTF16Offset, (model.inputText as NSString).length)
+    if view.string != model.inputText {
+      view.updatingFromModel = true
+      view.string = model.inputText
+      view.setSelectedRange(NSRange(location: desiredLoc, length: 0))
+      view.scrollRangeToVisible(view.selectedRange())
+      view.updatingFromModel = false
+    } else if view.selectedRange().location != desiredLoc || view.selectedRange().length != 0 {
+      view.setSelectedRange(NSRange(location: desiredLoc, length: 0))
+      view.scrollRangeToVisible(view.selectedRange())
+    }
   }
   static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
     guard let view = scroll.documentView as? MTVSystemTextView else { return }

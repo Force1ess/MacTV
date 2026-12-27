@@ -7,7 +7,7 @@ enum BilibiliChannel: String, CaseIterable {
     switch self {
     case .popular: "热门"
     case .ranking: "排行榜"
-    case .home: "首页"
+    case .home: "推荐"
     case .dynamic: "动态"
     case .favorites: "收藏夹"
     case .watchLater: "稍后再看"

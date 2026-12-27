@@ -50,6 +50,9 @@ actor AppleMusicBridge {
   // MARK: - Browsing & Searching
 
   func browse(owner: String, input: [String: String], cancellation: NativeLibraryCancellation) async throws -> Data {
+    guard SystemPermissions.appleMusicStatus() == .granted else {
+      throw MTVError.message("Apple Music 控制权限尚未授予。请前往「设置 → 使用引导」一次性完成权限配置，日常浏览不会重复弹窗。")
+    }
     let reference = input["reference"] ?? ""
     let query = (input["query"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let pageIndex = max(0, Int(input["page"] ?? "0") ?? 0)
@@ -262,6 +265,9 @@ actor AppleMusicBridge {
   // MARK: - Album Artwork
 
   func artworkData(trackID: String) async throws -> Data {
+    guard SystemPermissions.appleMusicStatus() == .granted else {
+      throw MTVError.message("Apple Music permission not granted")
+    }
     guard Self.isSafePersistentID(trackID) else {
       throw MTVError.message("Invalid Apple Music track identifier")
     }
@@ -294,6 +300,9 @@ actor AppleMusicBridge {
   // MARK: - Playback Controls (Background Music.app, Never Steals Focus)
 
   func play(reference: String) async throws {
+    guard SystemPermissions.appleMusicStatus() == .granted else {
+      throw MTVError.message("Apple Music 控制权限尚未授予。请前往「设置 → 使用引导」完成一次授权。")
+    }
     let prefix = Self.prefix + "track:"
     guard reference.hasPrefix(prefix) else {
       throw MTVError.message("Invalid Apple Music track reference")

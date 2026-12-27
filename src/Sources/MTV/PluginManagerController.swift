@@ -229,8 +229,13 @@ import MTVCore
       if let review { Task { await store.cancel(review.id) }; self.review = nil; reviewOrigin=nil }
       confirmingRemoval = false; selection = 0
     case .approve:
-      guard let review else { return }; let id = review.manifest.id
-      change(id: id) { _ = try await self.store.approve(review.id); self.review = nil; self.reviewOrigin=nil }
+      guard let review else { return }; let id = review.manifest.id; let manifest = review.manifest
+      change(id: id) {
+        _ = try await self.store.approve(review.id)
+        self.review = nil
+        self.reviewOrigin = nil
+        await SystemPermissions.requestForPluginInstall(manifest)
+      }
     case .toggle(let package): change(id: package.id) { try await self.store.setEnabled(package.id, !package.enabled); self.detail = nil }
     case .remove: confirmingRemoval = true; selection = 0
     case .confirmRemove(let package):

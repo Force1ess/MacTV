@@ -20,6 +20,9 @@ enum PhotoResources {
     }
     if reference.isEmpty && (input["query"]?.isEmpty != false) {
       let appleItems = await ApplePhotosLibrary.shared.rootEntries()
+      if !appleItems.isEmpty {
+        return try JSONSerialization.data(withJSONObject: ["items": appleItems])
+      }
       var localItems: [[String:Any]] = []
       if let local = try? await NativeLibrary.shared.requestAsync(pluginID:owner,services:["pictures"],service:"pictures",input:input,cancellation:cancellation),
          let page = try? JSONSerialization.jsonObject(with:local) as? [String:Any],
@@ -32,7 +35,7 @@ enum PhotoResources {
          let connections = connection["items"] as? [[String:Any]] {
         cloudItems = connections
       }
-      return try JSONSerialization.data(withJSONObject:["items": appleItems + localItems + cloudItems])
+      return try JSONSerialization.data(withJSONObject:["items": localItems + cloudItems])
     }
     if reference.isEmpty, let query = input["query"], !query.isEmpty {
       let appleData = try? await ApplePhotosLibrary.shared.browse(input: input)
