@@ -467,6 +467,7 @@ struct LibraryScanObservation: Codable {
   @Published var paused = false
   @Published var playerButton = 1
   @Published var playbackQualityVisible = false
+  @Published var playbackEpisodesVisible = false
   @Published var qualitySelection = 0
   @Published var bilibiliQualityOptions: [PlaybackQualityOption] = []
   @Published var bilibiliActualQuality: Int?
@@ -502,7 +503,8 @@ struct LibraryScanObservation: Codable {
     return ["currentReference": value.value.currentReference, "collectionReference": value.value.collectionReference,
       "sessionAccess": value.sessionAccess == .guest ? "guest" : "stored", "currentID": value.currentID]
   }
-  var playerControlIndices: [Int] { [10, 0, 1, 2, 7, 3, 4, 8] + (hasBilibiliQualityMenu ? [11] : []) }
+  var hasInPlayerEpisodes: Bool { detailShelf.hasShelfItems }
+  var playerControlIndices: [Int] { [10, 0, 1, 2, 7, 3, 4, 8] + (hasInPlayerEpisodes ? [12] : []) + (hasBilibiliQualityMenu ? [11] : []) }
   @Published private(set) var loadingNextVideo = false
   func adjacentVideo(_ direction: Int) -> MediaItem? {
     guard let current = playingItem else { return nil }
@@ -2104,27 +2106,20 @@ struct LibraryScanObservation: Codable {
   func activateCard(_ item: MediaItem) {
     if item.source == "mtv.retroarch" { launchRetroArchGame(item); return }
     if item.kind == .photo || item.kind == .audio { openNativeMedia(item); return }
-    let isSmoke = CommandLine.arguments.contains("--ui-smoke")
-    if !isSmoke {
-      if item.isLibraryCollection {
-        if let target = DetailCollectionShelf.preferredEpisode(for: item, catalog: libraryCatalog, resumeStore: resumeStore) {
-          detailAction = 0
-          detail = target
-          return
-        }
-      }
-      if item.source == "local" && !item.isFolder {
-        detailAction = 0
-        detail = item
-        return
-      }
-    }
     if var episode = libraryCatalog.singlePlayableEpisode(of: item) {
       episode.title = item.title
       episode.poster = episode.poster ?? item.poster
       detail = nil
       play(episode)
       return
+    }
+    let isSmoke = CommandLine.arguments.contains("--ui-smoke")
+    if !isSmoke, item.isLibraryCollection {
+      if let target = DetailCollectionShelf.preferredEpisode(for: item, catalog: libraryCatalog, resumeStore: resumeStore) {
+        detail = nil
+        play(target)
+        return
+      }
     }
     if item.isFolder || item.isLibraryCollection { selectContent(item) }
     else { detail = nil; play(item) }
@@ -3246,6 +3241,50 @@ struct LibraryScanObservation: Codable {
       }
       return
     }
+    if playbackEpisodesVisible {
+      switch action {
+      case .back, .menu:
+        playbackEpisodesVisible = false
+        showPlayerControls()
+      case .home:
+        playbackEpisodesVisible = false
+        stopPlayback()
+      case .up:
+        if detailShelf.focusedRegion == .episodes {
+          if detailShelf.focusedEpisodeIndex > 0 {
+            detailShelf.focusedEpisodeIndex -= 1
+          } else if detailShelf.hasMultipleSeasons {
+            detailShelf.focusedRegion = .seasons
+          }
+        }
+      case .down:
+        if detailShelf.focusedRegion == .seasons {
+          detailShelf.focusedRegion = .episodes
+        } else if detailShelf.focusedEpisodeIndex + 1 < detailShelf.currentEpisodes.count {
+          detailShelf.focusedEpisodeIndex += 1
+        }
+      case .left:
+        if detailShelf.focusedRegion == .seasons {
+          detailShelf.selectGroup(detailShelf.selectedGroupIndex - 1)
+        } else if detailShelf.focusedEpisodeIndex > 0 {
+          detailShelf.focusedEpisodeIndex -= 1
+        }
+      case .right:
+        if detailShelf.focusedRegion == .seasons {
+          detailShelf.selectGroup(detailShelf.selectedGroupIndex + 1)
+        } else if detailShelf.focusedEpisodeIndex + 1 < detailShelf.currentEpisodes.count {
+          detailShelf.focusedEpisodeIndex += 1
+        }
+      case .select:
+        if detailShelf.focusedRegion == .seasons {
+          detailShelf.focusedRegion = .episodes
+        } else if detailShelf.currentEpisodes.indices.contains(detailShelf.focusedEpisodeIndex) {
+          selectInPlayerEpisode(detailShelf.currentEpisodes[detailShelf.focusedEpisodeIndex])
+        }
+      default: break
+      }
+      return
+    }
     if case .back = action, returnFromTopmostMenu() { return }
     if notice != nil {
       if case .select = action { notice = nil }
@@ -4154,8 +4193,27 @@ struct LibraryScanObservation: Codable {
       ? (currentSMBProfile == nil && currentSMBBoundary == nil ? L("你的影片库") : L("NAS 影片库"))
       : (plugins.first { $0.id == item.source }?.title ?? L("应用"))
   }
+  func selectInPlayerEpisode(_ episode: MediaItem) {
+    playbackEpisodesVisible = false
+    if let current = playingItem,
+       current.id == episode.id || (current.reference != nil && current.reference == episode.reference) {
+      showPlayerControls()
+      return
+    }
+    openAdjacentVideo(episode)
+  }
   func play(_ item: MediaItem, fromBeginning: Bool = false, preferOriginal: Bool = false, sessionAccessOverride: PluginClient.SessionAccess? = nil, switchingVideo: Bool = false) {
     if item.kind == .photo || item.kind == .audio { openNativeMedia(item); return }
+    if item.source == "local" || item.collectionReference != nil {
+      syncOrConfigureDetailShelf(for: item)
+    } else {
+      let siblingVideos = online.filter { !$0.isFolder && $0.kind != .photo && $0.kind != .audio && $0.source == item.source }
+      if siblingVideos.count > 1 {
+        detailShelf.configureSiblings(for: item, siblings: siblingVideos, title: modulePath.last?.title ?? moduleTitle)
+      } else {
+        detailShelf.reset()
+      }
+    }
     mediaSessionConsent = nil
     guard !foregroundLoading else { return }
     if item.source != "mtv.bilibili" || pendingQualityResume?.itemID != item.id { pendingQualityResume = nil }
@@ -4880,6 +4938,7 @@ struct LibraryScanObservation: Codable {
     preparingPlayback = false
     if invalidateRequest { playbackRequestID = UUID(); pendingQualityResume = nil }
     playbackQualityVisible = false
+    playbackEpisodesVisible = false
     saveProgress()
     playbackCompleted = false
     player?.currentItem?.cancelPendingSeeks()
@@ -4943,6 +5002,12 @@ struct LibraryScanObservation: Codable {
     if index == 1, !playerControlsVisible { playerButton = 1 }
     cancelPlayerScrub()
     if index == 11 { presentPlaybackQuality(); return }
+    if index == 12, playbackPresented, hasInPlayerEpisodes {
+      controlsTask?.cancel()
+      detailShelf.focusPlayingEpisode(playingItem)
+      playbackEpisodesVisible = true
+      return
+    }
     if index == 9, playbackPresented { controlsTask?.cancel(); playbackVolumeVisible = true; playbackVolumeSelection = 1; return }
     if index == 8, playbackPresented {
       controlsTask?.cancel(); playbackSpeedVisible = true

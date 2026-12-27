@@ -161,6 +161,43 @@ struct DetailSeasonGroup: Identifiable, Equatable {
     }
   }
 
+  func configureSiblings(for item: MediaItem, siblings: [MediaItem], title: String = "选集") {
+    loadGeneration = UUID()
+    loadTask?.cancel()
+    loadTask = nil
+    loading = false
+    seriesItem = nil
+    guard siblings.count > 1 else {
+      groups = []
+      selectedGroupIndex = 0
+      focusedEpisodeIndex = 0
+      return
+    }
+    headerTitle = title
+    groups = [DetailSeasonGroup(id: "siblings", title: title, episodes: siblings)]
+    selectedGroupIndex = 0
+    focusedEpisodeIndex = siblings.firstIndex(where: { $0.id == item.id || ($0.reference != nil && $0.reference == item.reference) }) ?? 0
+  }
+
+  func selectGroup(_ index: Int) {
+    guard groups.indices.contains(index) else { return }
+    selectedGroupIndex = index
+    focusedEpisodeIndex = min(focusedEpisodeIndex, max(0, currentEpisodes.count - 1))
+  }
+
+  func focusPlayingEpisode(_ item: MediaItem?) {
+    guard let item else { return }
+    for (gIdx, group) in groups.enumerated() {
+      if let eIdx = group.episodes.firstIndex(where: { $0.id == item.id || ($0.reference != nil && $0.reference == item.reference) }) {
+        selectedGroupIndex = gIdx
+        focusedEpisodeIndex = eIdx
+        focusedRegion = .episodes
+        return
+      }
+    }
+    focusedRegion = .episodes
+  }
+
   private func configureLocal(for item: MediaItem, catalog: LibraryCatalog) {
     // 1. Locate owning series or versions collection in catalog.
     if let ownerSeries = findOwningSeries(for: item, catalog: catalog) {
@@ -432,5 +469,178 @@ struct DetailCollectionShelfView: View {
     let ratio = rec.position / dur
     guard ratio > 0.01 && ratio < 0.98 else { return nil }
     return CGFloat(min(1, max(0, ratio)))
+  }
+}
+
+
+struct PlayerEpisodesPanel: View {
+  @ObservedObject var model: AppModel
+  @ObservedObject var shelf: DetailCollectionShelf
+
+  init(model: AppModel) {
+    self.model = model
+    self.shelf = model.detailShelf
+  }
+
+  private func episodeBadge(_ item: MediaItem, index: Int) -> String {
+    if let ep = item.localMetadata?.episode {
+      let season = item.localMetadata?.season ?? 1
+      return String(format: "S%02dE%02d", season, ep)
+    }
+    if item.source == "mtv.bilibili" { return "P\(index + 1)" }
+    return String(format: "%02d", index + 1)
+  }
+
+  private func isCurrent(_ item: MediaItem) -> Bool {
+    guard let playing = model.playingItem else { return false }
+    if playing.id == item.id { return true }
+    if let r1 = playing.reference, let r2 = item.reference, r1 == r2 { return true }
+    return false
+  }
+
+  private func progressRatio(_ item: MediaItem) -> CGFloat? {
+    guard let rec = model.resumeRecord(for: item), let dur = rec.duration, dur > 0, rec.resumablePosition > 0 else { return nil }
+    let r = rec.position / dur
+    guard r > 0.01 && r < 0.98 else { return nil }
+    return CGFloat(min(1, max(0, r)))
+  }
+
+  var body: some View {
+    ZStack {
+      TVPopupBackdrop()
+      VStack(alignment: .leading, spacing: 18) {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+          Label(L("选集"), systemImage: "list.bullet.rectangle")
+            .font(.system(size: 28, weight: .bold))
+          if let title = shelf.seriesItem?.title ?? model.playingItem?.title {
+            Text(title)
+              .font(.system(size: 18, weight: .medium))
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+          Spacer()
+          Text("\(shelf.currentEpisodes.count) 项")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.secondary)
+        }
+
+        if shelf.hasMultipleSeasons {
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+              ForEach(Array(shelf.groups.enumerated()), id: \.element.id) { idx, group in
+                let active = shelf.selectedGroupIndex == idx
+                let focused = shelf.focusedRegion == .seasons && shelf.selectedGroupIndex == idx
+                Button {
+                  shelf.focusedRegion = .seasons
+                  shelf.selectGroup(idx)
+                } label: {
+                  Text(group.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(focused ? Color.black : Color.white.opacity(active ? 1 : 0.65))
+                    .padding(.horizontal, 18).padding(.vertical, 9)
+                    .background(focused ? Color.white : Color.white.opacity(active ? 0.18 : 0.07), in: Capsule())
+                }
+                .buttonStyle(.plain)
+              }
+            }
+          }
+        }
+
+        ScrollViewReader { proxy in
+          ScrollView(.vertical, showsIndicators: false) {
+            LazyVStack(spacing: 10) {
+              ForEach(Array(shelf.currentEpisodes.enumerated()), id: \.element.id) { idx, ep in
+                let selected = shelf.focusedRegion == .episodes && shelf.focusedEpisodeIndex == idx
+                let playing = isCurrent(ep)
+                Button {
+                  shelf.focusedRegion = .episodes
+                  shelf.focusedEpisodeIndex = idx
+                  model.selectInPlayerEpisode(ep)
+                } label: {
+                  VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 14) {
+                      Text(episodeBadge(ep, index: idx))
+                        .font(.system(size: 14, weight: .bold, design: .monospaced))
+                        .foregroundStyle(selected ? .black : (playing ? .cyan : .white.opacity(0.72)))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(
+                          selected ? Color.white : Color.white.opacity(playing ? 0.18 : 0.08),
+                          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                      VStack(alignment: .leading, spacing: 3) {
+                        Text(ep.title)
+                          .font(.system(size: 18, weight: selected || playing ? .semibold : .medium))
+                          .foregroundStyle(.white)
+                          .lineLimit(1)
+                        if !ep.subtitle.isEmpty && ep.subtitle != episodeBadge(ep, index: idx) {
+                          Text(ep.subtitle)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white.opacity(0.60))
+                            .lineLimit(1)
+                        }
+                      }
+                      Spacer()
+                      if playing {
+                        Label(L("正在播放"), systemImage: "waveform")
+                          .font(.system(size: 13, weight: .semibold))
+                          .foregroundStyle(.cyan)
+                          .padding(.horizontal, 10).padding(.vertical, 5)
+                          .background(Color.cyan.opacity(0.16), in: Capsule())
+                      }
+                    }
+                    if let ratio = progressRatio(ep) {
+                      GeometryReader { bar in
+                        ZStack(alignment: .leading) {
+                          Capsule().fill(.white.opacity(0.14))
+                          Capsule().fill(.white.opacity(0.88)).frame(width: bar.size.width * ratio)
+                        }
+                      }.frame(height: 3)
+                    }
+                  }
+                  .padding(.horizontal, 18).padding(.vertical, 14)
+                  .background(
+                    Color.white.opacity(selected ? 0.22 : (playing ? 0.10 : 0.05)),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                  )
+                  .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                      .strokeBorder(Color.white.opacity(selected ? 0.92 : 0), lineWidth: 2.5)
+                  )
+                }
+                .buttonStyle(.plain)
+                .id(ep.id)
+              }
+            }
+            .padding(.vertical, 4)
+          }
+          .frame(maxHeight: 420)
+          .onAppear {
+            if shelf.currentEpisodes.indices.contains(shelf.focusedEpisodeIndex) {
+              proxy.scrollTo(shelf.currentEpisodes[shelf.focusedEpisodeIndex].id, anchor: .center)
+            }
+          }
+          .onChange(of: shelf.focusedEpisodeIndex) { _, idx in
+            if shelf.currentEpisodes.indices.contains(idx) {
+              withAnimation(.easeInOut(duration: 0.16)) {
+                proxy.scrollTo(shelf.currentEpisodes[idx].id, anchor: .center)
+              }
+            }
+          }
+        }
+
+        HStack {
+          Text(shelf.hasMultipleSeasons
+            ? L("↑ ↓ 选集  ·  顶部 ← → 切季  ·  确认 立即切换  ·  返回 继续播放")
+            : L("↑ ↓ 选集  ·  确认 立即切换  ·  返回 继续播放"))
+            .font(.system(size: 14))
+            .foregroundStyle(.secondary)
+          Spacer()
+        }
+      }
+      .padding(32)
+      .frame(width: 760)
+      .tvPopupSurface(radius: 28)
+    }
+    .foregroundStyle(.white)
   }
 }

@@ -552,6 +552,7 @@ struct RootView: View {
         }
         if model.playbackPresented, model.mpvEngine == nil { PlayerScreen(model: model).foregroundStyle(.white).environment(\.colorScheme, .dark).preferredColorScheme(.dark) }
         if model.playbackQualityVisible { PlaybackQualityPanel(model: model) }
+        if model.playbackEpisodesVisible { PlayerEpisodesPanel(model: model).preferredColorScheme(.dark) }
         if model.playbackSpeedVisible { PlaybackSpeedPanel(model: model).preferredColorScheme(.dark) }
         if model.playbackVolumeVisible { PlaybackVolumePanel(model: model).preferredColorScheme(.dark) }
         if model.appearanceVisible { TVAppearancePanel(model: model) }
@@ -1892,9 +1893,9 @@ struct PlayerScreen: View {
   @ObservedObject var model: AppModel
   var nativeOverlay = false
   let symbols = [
-    "gobackward.10", "pause.fill", "goforward.10", "waveform", "captions.bubble", "xmark", "slider.horizontal.3", "forward.end.fill", "speedometer", "speaker.wave.2", "backward.end.fill", "tv",
+    "gobackward.10", "pause.fill", "goforward.10", "waveform", "captions.bubble", "xmark", "slider.horizontal.3", "forward.end.fill", "speedometer", "speaker.wave.2", "backward.end.fill", "tv", "list.bullet.rectangle",
   ]
-  let labels = ["后退", "播放/暂停", "前进", "音轨", "字幕", "退出播放", "画面", "下一个", "倍速", "音量", "上一个", "清晰度"].map { LT($0) }
+  let labels = ["后退", "播放/暂停", "前进", "音轨", "字幕", "退出播放", "画面", "下一个", "倍速", "音量", "上一个", "清晰度", "选集"].map { LT($0) }
   var body: some View {
     ZStack(alignment: .bottom) {
       if nativeOverlay { Color.clear.ignoresSafeArea() } else { Color.black.ignoresSafeArea() }

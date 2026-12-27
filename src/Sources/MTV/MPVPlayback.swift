@@ -351,6 +351,7 @@ private struct MPVPlaybackOverlay: View {
       ZStack {
         PlayerScreen(model:model,nativeOverlay:true)
         if model.playbackQualityVisible { PlaybackQualityPanel(model: model) }
+        if model.playbackEpisodesVisible { PlayerEpisodesPanel(model: model) }
         if model.playbackSpeedVisible { PlaybackSpeedPanel(model:model) }
         if model.playbackVolumeVisible { PlaybackVolumePanel(model:model) }
         if model.playbackTracks.isPresented { PlaybackTracksPanel(controller:model.playbackTracks) }
