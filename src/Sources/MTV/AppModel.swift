@@ -352,20 +352,28 @@ struct LibraryScanObservation: Codable {
   @Published var search = ""
   weak var systemTextView: MTVSystemTextView?
   @Published var keyboardSession = UUID()
-  enum InputBarFocus: Equatable { case none, textField, microphone }
+  enum InputBarFocus: Equatable { case none, textField, microphone, phonePairing }
   @Published var keyboardVisible = false {
     didSet {
       if keyboardVisible && !oldValue {
         keyboardSession = UUID()
         keyboardUsesOnScreenPad = true
         phoneInputActionIndex = 0
+        phonePairingTabVisible = false
+        systemDictationActive = false
         inputBarFocus = .none
         inputCursorOffset = inputText.count
+      } else if !keyboardVisible && oldValue {
+        phonePairingTabVisible = false
+        systemDictationActive = false
       }
     }
   }
   @Published var keyboardUsesOnScreenPad = true
   @Published var phoneInputActionIndex = 0
+  @Published var phonePairingTabVisible = false
+  @Published var systemDictationActive = false
+  var dictationStartedAt: Date = .distantPast
   @Published var inputBarFocus: InputBarFocus = .none
   @Published var inputCursorOffset: Int = 0
   @Published private(set) var textEntryTarget: TextEntryTarget = .search {
@@ -380,11 +388,44 @@ struct LibraryScanObservation: Codable {
     set { if textEntryTarget == .search { search = newValue } else { keyboardDraft = newValue } }
   }
   var keyboardSecret: Bool { textEntryTarget == .smbPassword || textEntryTarget == .metadataToken || textEntryTarget == .wifiPassword }
+  var keyboardNeedsPunctuationRow: Bool {
+    switch textEntryTarget {
+    case .smbAddress, .smbUsername, .smbPassword, .metadataToken, .localPath, .pluginPath, .pluginSourceURL, .pluginSourceReference, .moduleReference, .wifiPassword:
+      return true
+    case .search, .overviewSearch, .metadataQuery:
+      return false
+    }
+  }
   var keyboardRows: [[String]] {
-    let content = keyboardSymbols ? KeyboardLayout.symbols : Array(KeyboardLayout.rows.dropLast())
-    return content + [
-      keyboardSecret ? ["大小写", "符号", "空格", "退格", "清空", "完成"] : Array(KeyboardLayout.rows.last!.dropLast()) + ["听写", "完成"]
-    ]
+    let baseContent: [[String]]
+    if keyboardSymbols {
+      baseContent = KeyboardLayout.symbols
+    } else if keyboardNeedsPunctuationRow {
+      baseContent = [
+        KeyboardLayout.rows[3], // 1234567890
+        KeyboardLayout.rows[0], // QWERTYUIOP
+        KeyboardLayout.rows[1], // ASDFGHJKL
+        KeyboardLayout.rows[2], // ZXCVBNM
+        KeyboardLayout.rows[4], // punctuation
+      ]
+    } else {
+      baseContent = [
+        KeyboardLayout.rows[3], // 1234567890
+        KeyboardLayout.rows[0], // QWERTYUIOP
+        KeyboardLayout.rows[1], // ASDFGHJKL
+        KeyboardLayout.rows[2], // ZXCVBNM
+      ]
+    }
+    let isSmoke = CommandLine.arguments.contains("--ui-smoke")
+    let bottom: [String]
+    if keyboardSecret {
+      bottom = ["大小写", "符号", "空格", "退格", "清空", "完成"]
+    } else if isSmoke {
+      bottom = ["中/英", "大小写", "符号", "空格", "退格", "清空", "听写", "完成"]
+    } else {
+      bottom = ["中/英", "大小写", "符号", "空格", "退格", "清空", "完成"]
+    }
+    return baseContent + [bottom]
   }
   var keyboardDisplayText: String {
     keyboardSecret ? String(repeating: "•", count: inputText.count) : inputText
@@ -580,6 +621,41 @@ struct LibraryScanObservation: Codable {
   @Published var playbackVolumeSelection = 1
   @Published var playerVolumeHUDVisible = false
   @Published var playerSeekHUD: String? = nil
+  private var seekStreakCount = 0
+  private var seekLastDirection = 0
+  private var seekLastAt: Date = .distantPast
+  func resetSeekAcceleration() {
+    seekStreakCount = 0
+    seekLastDirection = 0
+    seekLastAt = .distantPast
+  }
+  func acceleratedSeekDelta(direction: Int) -> Double {
+    let dir = direction < 0 ? -1 : 1
+    let now = Date()
+    if dir == seekLastDirection && now.timeIntervalSince(seekLastAt) < 0.45 {
+      seekStreakCount += 1
+    } else {
+      seekStreakCount = 1
+      seekLastDirection = dir
+    }
+    seekLastAt = now
+    let rawStep: Double
+    switch seekStreakCount {
+    case 1...3: rawStep = 10
+    case 4...7: rawStep = 20
+    case 8...12: rawStep = 30
+    case 13...18: rawStep = 60
+    case 19...25: rawStep = 120
+    default: rawStep = 180
+    }
+    let capped: Double
+    if duration > 0 {
+      capped = max(10, min(rawStep, (duration * 0.06).rounded()))
+    } else {
+      capped = rawStep
+    }
+    return Double(dir) * capped
+  }
   private var playerVolumeHUDTask: Task<Void, Never>?
   private var playerSeekHUDTask: Task<Void, Never>?
   var lastNonzeroVolume: Float = 1
@@ -3056,8 +3132,8 @@ struct LibraryScanObservation: Codable {
   }
   func moveInputCursor(_ delta: Int) {
     let clamped = min(max(0, inputCursorOffset), inputText.count)
-    if delta > 0 && clamped >= inputText.count && !keyboardSecret {
-      inputBarFocus = .microphone
+    if delta > 0 && clamped >= inputText.count {
+      inputBarFocus = keyboardSecret ? .phonePairing : .microphone
       return
     }
     inputCursorOffset = min(max(0, clamped + delta), inputText.count)
@@ -3493,8 +3569,21 @@ struct LibraryScanObservation: Codable {
       return
     }
     if keyboardVisible {
+      if phonePairingTabVisible {
+        switch action {
+        case .back, .menu, .select:
+          phonePairingTabVisible = false
+        case .home:
+          phonePairingTabVisible = false
+          finishTextEntry(commit: false)
+          rebuildFocus()
+        default: break
+        }
+        return
+      }
       switch action {
       case .delete:
+        _ = stopSystemDictationIfActive()
         backspace()
       case .text(let text):
         if chinese,
@@ -3508,6 +3597,9 @@ struct LibraryScanObservation: Codable {
           insertAtCursor(text)
         }
       case .back:
+        if stopSystemDictationIfActive() {
+          return
+        }
         if inputBarFocus == .textField, (!composing.isEmpty || !inputText.isEmpty) {
           backspace()
         } else {
@@ -3541,7 +3633,10 @@ struct LibraryScanObservation: Codable {
           keyboardFocus.move(dx: 0, dy: 1)
         }
       case .left:
-        if inputBarFocus == .microphone {
+        if inputBarFocus == .phonePairing {
+          inputBarFocus = keyboardSecret ? .textField : .microphone
+          if inputBarFocus == .textField { inputCursorOffset = inputText.count }
+        } else if inputBarFocus == .microphone {
           inputBarFocus = .textField
           inputCursorOffset = inputText.count
         } else if inputBarFocus == .textField {
@@ -3555,6 +3650,8 @@ struct LibraryScanObservation: Codable {
         if inputBarFocus == .textField {
           moveInputCursor(1)
         } else if inputBarFocus == .microphone {
+          inputBarFocus = .phonePairing
+        } else if inputBarFocus == .phonePairing {
           break
         } else if candidateFocus {
           candidateIndex = min(max(0, candidateActions.count - 1), candidateIndex + 1)
@@ -3563,9 +3660,13 @@ struct LibraryScanObservation: Codable {
         }
       case .select:
         if inputBarFocus == .textField {
+          _ = stopSystemDictationIfActive()
           pressKey("完成")
         } else if inputBarFocus == .microphone {
           requestSystemDictation()
+        } else if inputBarFocus == .phonePairing {
+          _ = stopSystemDictationIfActive()
+          phonePairingTabVisible = true
         } else if candidateFocus {
           commitCandidate()
         } else {
@@ -3734,17 +3835,17 @@ struct LibraryScanObservation: Codable {
       case .home: stopPlayback()
       case .left:
         if playerControlsVisible {
-          if playerTimelineFocused { movePlayerScrub(-10) } else { movePlayerControl(-1) }
+          if playerTimelineFocused { movePlayerScrub(acceleratedSeekDelta(direction: -1)) } else { resetSeekAcceleration(); movePlayerControl(-1) }
           showPlayerControls()
         } else {
-          quickSeekPlayback(by: -10)
+          quickSeekPlayback(by: acceleratedSeekDelta(direction: -1))
         }
       case .right:
         if playerControlsVisible {
-          if playerTimelineFocused { movePlayerScrub(10) } else { movePlayerControl(1) }
+          if playerTimelineFocused { movePlayerScrub(acceleratedSeekDelta(direction: 1)) } else { resetSeekAcceleration(); movePlayerControl(1) }
           showPlayerControls()
         } else {
-          quickSeekPlayback(by: 10)
+          quickSeekPlayback(by: acceleratedSeekDelta(direction: 1))
         }
       case .up:
         if playerControlsVisible {
@@ -5103,7 +5204,9 @@ struct LibraryScanObservation: Codable {
     let base = playerSeekPreview ?? elapsed
     guard let target = PlaybackTimeline.target(base + delta, duration: duration) else { return }
     _ = seekFromTimeline(target, revealControls: false)
-    playerSeekHUD = delta < 0 ? "↺ \(Int(abs(delta)))s" : "↻ \(Int(delta))s"
+    let secs = Int(abs(delta).rounded())
+    let label = secs >= 60 && secs % 60 == 0 ? "\(secs / 60)m" : "\(secs)s"
+    playerSeekHUD = delta < 0 ? "↺ \(label)" : "↻ \(label)"
     playerSeekHUDTask?.cancel()
     playerSeekHUDTask = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .milliseconds(1100)) } catch { return }

@@ -73,14 +73,12 @@ private actor MPVWorker {
       "slang":SubtitlePreference.playerLanguages, "subs-with-matching-audio":"yes", "subs-fallback":"yes",
       "alang":"", "aid":"auto", "fullscreen":fullscreen ? "yes":"no", "start":String(position), "speed":String(rate),
       "volume":String((AudioOutputHardware.audibleTest ? min(volume, 0.1) : volume) * 100),
-      "volume-max":"400", "audio-normalize-downmix":"no",
+      "volume-max":"300", "audio-normalize-downmix":"yes",
       "mute":CommandLine.arguments.contains("--ui-smoke") && !AudioOutputHardware.audibleTest ? "yes":"no",
       "audio-device":output.map { "coreaudio/" + $0.uid } ?? "auto", "pause":paused ? "yes":"no",
       "video-sync":"audio"]
     if loudnessEqualization {
-      options["af"] = "lavfi=[dynaudnorm=f=120:g=11:m=15:p=0.95:s=6,alimiter=limit=0.96:attack=5:release=50]"
-    } else {
-      options["af"] = "lavfi=[alimiter=limit=0.96:attack=5:release=50]"
+      options["af"] = "lavfi=[dynaudnorm=f=500:g=31:m=2.5:p=0.85:s=15]"
     }
     if ownedNetwork, CommandLine.arguments.contains("--ui-smoke"),
       CommandLine.arguments.contains("--benchmark-no-initial-buffer") {

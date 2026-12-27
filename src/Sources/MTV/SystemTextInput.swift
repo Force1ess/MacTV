@@ -66,6 +66,7 @@ import MTVCore
         _ = NSApp.sendAction(action, to: item.target, from: item)
       }
     }
+    model?.systemDictationActive = false
     acceptingInput = false
     if window?.firstResponder === self { window?.makeFirstResponder(nil) }
   }
@@ -156,33 +157,64 @@ extension AppModel {
     guard SystemDictationCommand.startItem(in: menu) != nil else { return "system-start-command-unavailable" }
     return "start-command-available"
   }
-  /// Use the system's own existing menu command; never emulate microphone keys
-  /// or call private dictation services. It runs only after a user selects 听写.
+  @discardableResult
+  func stopSystemDictationIfActive() -> Bool {
+    guard let menu = NSApp.mainMenu else {
+      systemDictationActive = false
+      return false
+    }
+    SystemDictationCommand.refresh(menu)
+    if let stopItem = SystemDictationCommand.stopItem(in: menu), let action = stopItem.action {
+      _ = NSApp.sendAction(action, to: stopItem.target, from: stopItem)
+      if let view = systemTextView, view.hasMarkedText() {
+        view.unmarkText()
+        if view.isCurrentTarget { acceptSystemText(view.string) }
+      }
+      systemDictationActive = false
+      lastDictationRequest = "system-stop-dispatched"
+      return true
+    }
+    systemDictationActive = false
+    return false
+  }
+
+  /// Toggles macOS system dictation cleanly: starts when idle, stops when active.
+  /// Never leaves dictation stuck open and never hijacks fullscreen with System Settings.
   func requestSystemDictation() {
-    guard keyboardVisible, !keyboardSecret, let view = systemTextView, view.isCurrentTarget else {
+    guard keyboardVisible, !keyboardSecret, !phonePairingTabVisible,
+          let view = systemTextView, view.isCurrentTarget else {
       lastDictationRequest = "nonsecret-input-required"; return
     }
     guard let window = view.window, NSApp.isActive, NSApp.keyWindow === window else {
       lastDictationRequest = "input-window-not-active"
-      notice = "请先回到 MacTV 的输入框，再开始听写。"; return
+      showToast(L("请先回到 MacTV 输入框再使用语音"))
+      return
     }
-    guard view.window?.makeFirstResponder(view) == true else { lastDictationRequest = "native-input-not-ready"; return }
+    // Ignore rapid second Fn tap (< 650ms after start) from macOS/SayAll double-Fn triggers
+    if systemDictationActive && Date().timeIntervalSince(dictationStartedAt) < 0.65 {
+      return
+    }
+    if stopSystemDictationIfActive() {
+      return
+    }
+    guard view.window?.makeFirstResponder(view) == true else {
+      lastDictationRequest = "native-input-not-ready"; return
+    }
     if CommandLine.arguments.contains("--ui-smoke"), !CommandLine.arguments.contains("--system-dictation-only") {
       lastDictationRequest = "fixture-system-start-disabled"; return
     }
     if let menu = NSApp.mainMenu {
       SystemDictationCommand.refresh(menu)
       if let item = SystemDictationCommand.startItem(in: menu), let action = item.action,
-        NSApp.sendAction(action, to: item.target, from: item) {
-        lastDictationRequest = "system-start-dispatched"; return
+         NSApp.sendAction(action, to: item.target, from: item) {
+        systemDictationActive = true
+        dictationStartedAt = Date()
+        lastDictationRequest = "system-start-dispatched"
+        return
       }
     }
+    systemDictationActive = false
     lastDictationRequest = "system-start-command-unavailable"
-    // Some system configurations do not offer dictation until it is enabled.
-    // Keep the current draft and open the official keyboard settings page.
-    notice = "请在系统设置的“键盘”中开启听写，再返回这里输入。"
-    if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
-      NSWorkspace.shared.open(url)
-    }
+    showToast(L("请先在「系统设置 → 键盘」中开启系统听写"))
   }
 }

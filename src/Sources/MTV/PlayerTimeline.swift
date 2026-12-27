@@ -34,6 +34,7 @@ extension AppModel {
     return seekFromTimeline(target)
   }
   func cancelPlayerScrub() {
+    resetSeekAcceleration()
     playerTimelineFocused = false
     playerScrub = nil; playerSeekPreview = nil; playerSeekTicket = nil
     playerSeekPreviewTask?.cancel(); playerSeekPreviewTask = nil
