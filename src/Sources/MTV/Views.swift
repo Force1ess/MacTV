@@ -127,31 +127,38 @@ private let accent = Color.primary.opacity(0.86)
               .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
               .clipped()
           } else {
-            // Portrait poster: rich ambient wash + crisp un-cropped 2:3 showcase poster on the right.
+            // Portrait poster: rich ambient wash + full-height (flush top-to-bottom) 2:3 showcase poster on the right.
             Image(nsImage: img)
               .resizable()
               .scaledToFill()
               .frame(width: proxy.size.width, height: proxy.size.height)
-              .blur(radius: 44)
-              .scaleEffect(1.16)
-              .opacity(0.62)
+              .blur(radius: 56)
+              .scaleEffect(1.18)
+              .opacity(0.48)
               .clipped()
-            HStack {
-              Spacer()
-              let posterHeight = max(220, min(330, proxy.size.height - 64))
+            HStack(spacing: 0) {
+              Spacer(minLength: 0)
+              let posterHeight = proxy.size.height
               let posterWidth = posterHeight * 2.0 / 3.0
               Image(nsImage: img)
                 .resizable()
                 .scaledToFill()
                 .frame(width: posterWidth, height: posterHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .clipped()
                 .overlay(
-                  RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(.white.opacity(0.24), lineWidth: 1)
+                  LinearGradient(
+                    stops: [
+                      .init(color: .black.opacity(0.32), location: 0),
+                      .init(color: .clear, location: 0.14),
+                      .init(color: .clear, location: 0.86),
+                      .init(color: .black.opacity(0.32), location: 1),
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                  )
                 )
-                .shadow(color: .black.opacity(0.62), radius: 28, y: 12)
-                .padding(.trailing, 72)
-                .padding(.top, 10)
+                .shadow(color: .black.opacity(0.55), radius: 28, x: -10, y: 0)
+                .padding(.trailing, 64)
             }
           }
         }
@@ -1258,32 +1265,46 @@ struct RootView: View {
   var extensions: some View {
     VStack(alignment: .leading, spacing: 34) {
       VStack(alignment: .leading, spacing: 14) {
-        Text(L("MacTV 模块")).font(.system(size: 22, weight: .bold)).tracking(-0.4)
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(alignment: .top, spacing: 22) {
-            ForEach(Array(model.plugins.enumerated()), id: \.element.id) { index, plugin in
-              pluginCard(plugin, column: index)
+        HStack(alignment: .firstTextBaseline) {
+          Text(L("插件")).font(.system(size: 22, weight: .bold)).tracking(-0.4)
+          Spacer()
+          Text(L("\(model.plugins.count) 个插件"))
+            .font(.system(size: 15)).foregroundStyle(.secondary)
+        }
+        ScrollViewReader { shelf in
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 22) {
+              ForEach(Array(model.plugins.enumerated()), id: \.element.id) { index, plugin in
+                pluginCard(plugin, column: index).id("ext-plugin-\(index)")
+              }
+              appCard(
+                model.plugins.count, title: L("管理插件"),
+                symbol: "puzzlepiece.extension", colors: [.indigo, .purple]
+              ) {
+                model.focus.select(row: 1, column: model.plugins.count)
+                model.activate()
+              }.id("ext-plugin-\(model.plugins.count)")
+            }.padding(.vertical, 8).padding(.horizontal, 6)
+          }.padding(.horizontal, -6)
+            .onChange(of: model.focus.column) { _, column in
+              if model.focus.row == 1 {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                  shelf.scrollTo("ext-plugin-\(column)", anchor: .center)
+                }
+              }
             }
-            appCard(
-              model.plugins.count, title: L("管理插件"),
-              symbol: "puzzlepiece.extension", colors: [.indigo, .purple]
-            ) {
-              model.focus.select(row: 1, column: model.plugins.count)
-              model.activate()
-            }
-          }.padding(.vertical, 8).padding(.horizontal, 6)
-        }.padding(.horizontal, -6)
+        }
       }.id("row-1")
 
       VStack(alignment: .leading, spacing: 18) {
         HStack(alignment: .firstTextBaseline) {
-          Text(L("本机应用")).font(.system(size: 22, weight: .bold)).tracking(-0.4)
+          Text(L("原生应用")).font(.system(size: 22, weight: .bold)).tracking(-0.4)
           Spacer()
           Text(L("\(model.installedApps.count) 个应用"))
             .font(.system(size: 15)).foregroundStyle(.secondary)
         }
         if model.installedApps.isEmpty {
-          ContentUnavailableView(L("正在读取本机应用"), systemImage: "square.grid.2x2")
+          ContentUnavailableView(L("正在读取原生应用"), systemImage: "square.grid.2x2")
             .frame(maxWidth: .infinity, minHeight: 200)
         } else {
           LazyVStack(alignment: .leading, spacing: 24) {
