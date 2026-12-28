@@ -156,4 +156,31 @@ struct StreamingPluginsTests {
     #expect(NetEaseMusicCatalog.activeLyricIndex(in: lines, at: 6.0) == 1)
     #expect(NetEaseMusicCatalog.activeLyricIndex(in: lines, at: 12.0) == 2)
   }
+
+  @Test func youtubeParsesWebInitialDataAndChromeCookieSession() throws {
+    let html = """
+    <html><head></head><body><script>var ytInitialData = {"contents":{"twoColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"richGridRenderer":{"contents":[{"richItemRenderer":{"content":{"videoRenderer":{"videoId":"1G2UdU85llo","title":{"runs":[{"text":"Apple TV 4K HDR 实测"}]},"ownerText":{"runs":[{"text":"科技美学"}]},"lengthText":{"simpleText":"12:34"},"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/1G2UdU85llo/hq720.jpg"}]}}}}}]}}}}]}}};</script></body></html>
+    """
+    let feed = YouTubeCatalog.parseWebInitialDataHTML(html)
+    #expect(feed.count == 1)
+    #expect(feed[0].id == "1G2UdU85llo")
+    #expect(feed[0].title == "Apple TV 4K HDR 实测")
+    #expect(feed[0].channel == "科技美学")
+    #expect(feed[0].durationSeconds == 754)
+
+    let importJSON = """
+    {
+      "schema": 1,
+      "provider": "mtv.youtube",
+      "cookies": [
+        {"name": "SAPISID", "value": "test-sapisid-val", "domain": ".youtube.com", "path": "/", "hostOnly": false},
+        {"name": "__Secure-3PAPISID", "value": "test-3p-val", "domain": ".youtube.com", "path": "/", "hostOnly": false}
+      ]
+    }
+    """
+    let session = try ChromePlatformSession.decode(Data(importJSON.utf8))
+    #expect(session.pluginID == "mtv.youtube")
+    let netscape = YouTubeCookieFormatter.netscapeText(from: session.cookie, expiry: 1900000000)
+    #expect(netscape.contains(".youtube.com\tTRUE\t/\tTRUE\t1900000000\t__Secure-3PAPISID\ttest-3p-val"))
+  }
 }

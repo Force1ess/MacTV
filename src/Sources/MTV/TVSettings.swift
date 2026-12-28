@@ -127,7 +127,7 @@ private struct TVToggleSwitch: View {
 struct TVAccounts: View {
   @ObservedObject var model: AppModel
   var body: some View {
-    let plugins = model.plugins.filter { $0.manifest.authentication != nil }
+    let plugins = model.accountPlugins
     ZStack {
       TVPopupBackdrop()
       VStack(alignment: .leading, spacing: 20) {
@@ -138,8 +138,10 @@ struct TVAccounts: View {
             TVButton(selected: model.accountSettingsIndex == index,
               action: { model.showLogin(plugin) }, hover: { model.accountSettingsIndex = index }) {
               HStack(spacing: 16) {
-                if let icon = BrandIcon.image(plugin.id) {
+                if let icon = BrandIcon.image(for: plugin) {
+                  let isSquircleInset = ["mtv.netease", "mtv.youtube"].contains(plugin.id)
                   Image(nsImage: icon).resizable().scaledToFit()
+                    .frame(width: isSquircleInset ? 52 : 42, height: isSquircleInset ? 52 : 42)
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }

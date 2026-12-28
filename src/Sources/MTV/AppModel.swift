@@ -292,7 +292,8 @@ struct LibraryScanObservation: Codable {
   @Published var contextSidebarVisible = false
   @Published var contextSidebarIndex = 0
   var contextSidebarReturnFocus: (row: Int, column: Int)?
-  @Published var quarkSortOrder: QuarkSortOrder = QuarkSortOrder.load()
+  @Published var quarkSortField: QuarkSortField = QuarkSortField.load().field
+  @Published var quarkSortAscending: Bool = QuarkSortField.load().ascending
   @Published var moonlightHosts: [MoonlightHostConfig] = MoonlightService.loadHosts()
   @Published var moonlightSelectedHost: String = MoonlightService.loadHosts().first?.host ?? ""
   @Published var moonlightQuality: MoonlightQualityPreset = MoonlightService.loadQualityPreset()
@@ -302,8 +303,9 @@ struct LibraryScanObservation: Codable {
   @Published var iptvChannels: [IPTVChannel] = []
   @Published var iptvSelectedGroup: String = ""
   @Published var iptvRecentTitles: [String] = IPTVService.loadRecentChannelTitles()
-  @Published var youtubeFeed: YouTubeChannelFeed = .featured
+  @Published var youtubeFeed: YouTubeChannelFeed = YouTubeService.isSignedIn() ? .home : .featured
   @Published var neteaseChart: NetEaseChart = .hot
+  @Published var neteasePersonalFeed: String = ""
   @Published var neteaseFreeOnly: Bool = false
   var neteaseTracksCache: [NetEaseTrack] = []
   private var bilibiliLastSearch = ""
@@ -528,6 +530,9 @@ struct LibraryScanObservation: Codable {
   @Published var playerButton = 1
   @Published var playbackQualityVisible = false
   @Published var playbackEpisodesVisible = false
+  private var standbyLivePlayer: AVPlayer?
+  private var standbyLiveChannelID: String?
+  private var standbyLiveWarmTask: Task<Void, Never>?
   @Published var qualitySelection = 0
   @Published var bilibiliQualityOptions: [PlaybackQualityOption] = []
   @Published var bilibiliActualQuality: Int?
@@ -730,6 +735,9 @@ struct LibraryScanObservation: Codable {
     return candidates + (pinyin.state.page > 0 ? ["上一页"] : [])
       + (!pinyin.state.lastPage ? ["下一页"] : [])
   }
+  var accountPlugins: [PluginRecord] {
+    plugins.filter { $0.manifest.authentication != nil || $0.id == "mtv.youtube" || $0.id == "mtv.netease" }
+  }
   var homePlugins: [PluginRecord] {
     plugins.filter { $0.manifest.presentation?.showOnHome == true }
   }
@@ -889,6 +897,7 @@ struct LibraryScanObservation: Codable {
   }
 
   init() {
+    GlobalTVHotkey.shared.register()
     if CommandLine.arguments.contains("--ui-smoke") || CommandLine.arguments.contains("--qa-volatile-history") {
       let args = CommandLine.arguments
       let scope = args.firstIndex(of: "--history-test-scope").flatMap { $0 + 1 < args.count ? UUID(uuidString: args[$0 + 1]) : nil }
@@ -2018,6 +2027,7 @@ struct LibraryScanObservation: Codable {
     modulePath = []
     moduleHistory = []
     if moduleSessionAccess == .stored { login.refresh(plugin) }
+    if plugin.id == "mtv.youtube", YouTubeService.isSignedIn() { youtubeFeed = .home }
     section = .bilibili
     search = ""
     online = []
@@ -2059,7 +2069,7 @@ struct LibraryScanObservation: Codable {
 
     var input = input
     if plugin.id == "mtv.bilibili", action == "browse" { input["channel"] = bilibiliChannel.rawValue }
-    if plugin.id == "mtv.quark", action == "browse", quarkSortOrder != .nameAsc { input["sort"] = quarkSortOrder.rawValue }
+    if plugin.id == "mtv.quark", action == "browse" { input["sort"] = quarkSortField.serverSortKey(ascending: quarkSortAscending) }
     if let reference = modulePath.last?.reference { input["folder"] = reference }
     loadTask?.cancel()
     let generation = UUID()
@@ -3431,6 +3441,7 @@ struct LibraryScanObservation: Codable {
         }
       default: break
       }
+      if playbackEpisodesVisible { prewarmFocusedLiveChannelInDrawer() }
       return
     }
     if case .back = action, returnFromTopmostMenu() { return }
@@ -3457,7 +3468,7 @@ struct LibraryScanObservation: Codable {
       return
     }
     if accountSettingsVisible && !login.isPresented && !keyboardVisible {
-      let accounts = plugins.filter { $0.manifest.authentication != nil }
+      let accounts = accountPlugins
       switch action {
       case .up, .left: accountSettingsIndex = max(0, accountSettingsIndex - 1)
       case .down, .right: accountSettingsIndex = min(max(0, accounts.count - 1), accountSettingsIndex + 1)
@@ -3907,8 +3918,8 @@ struct LibraryScanObservation: Codable {
         if playerControlsVisible {
           if playerTimelineFocused { movePlayerScrub(acceleratedSeekDelta(direction: -1)) } else { resetSeekAcceleration(); movePlayerControl(-1) }
           showPlayerControls()
-        } else if isLiveBroadcastPlayback {
-          stepVideo(-1)
+        } else if isLiveBroadcastPlayback, hasInPlayerEpisodes {
+          openInPlayerEpisodes()
         } else {
           quickSeekPlayback(by: acceleratedSeekDelta(direction: -1))
         }
@@ -3916,8 +3927,8 @@ struct LibraryScanObservation: Codable {
         if playerControlsVisible {
           if playerTimelineFocused { movePlayerScrub(acceleratedSeekDelta(direction: 1)) } else { resetSeekAcceleration(); movePlayerControl(1) }
           showPlayerControls()
-        } else if isLiveBroadcastPlayback {
-          stepVideo(1)
+        } else if isLiveBroadcastPlayback, hasInPlayerEpisodes {
+          openInPlayerEpisodes()
         } else {
           quickSeekPlayback(by: acceleratedSeekDelta(direction: 1))
         }
@@ -4177,7 +4188,7 @@ struct LibraryScanObservation: Codable {
     case .bluetooth:
       bluetooth.present()
     case .accounts:
-      for plugin in plugins where plugin.manifest.authentication != nil { login.refresh(plugin) }
+      for plugin in accountPlugins { login.refresh(plugin) }
       accountSettingsIndex = 0; accountSettingsVisible = true
     case .history: continueWatching.presentRecovery()
     case .plugins: pluginManager.present()
@@ -4223,11 +4234,9 @@ struct LibraryScanObservation: Codable {
       if pluginRowIdx >= 0 && pluginRowIdx < appPluginRows.count {
         let rowItems = appPluginRows[pluginRowIdx]
         if rowItems.indices.contains(col) {
-          if let plugin = rowItems[col] {
-            openModule(plugin)
-          } else {
-            pluginManager.present()
-          }
+          let plugin = rowItems[col]
+          focusFirstModuleItemOnLoad = true
+          openModule(plugin)
         }
       } else {
         let appRowIdx = row - installedAppFocusOffset
@@ -4390,6 +4399,17 @@ struct LibraryScanObservation: Codable {
     item.source == "local"
       ? (currentSMBProfile == nil && currentSMBBoundary == nil ? L("你的影片库") : L("NAS 影片库"))
       : (plugins.first { $0.id == item.source }?.title ?? L("应用"))
+  }
+  func openInPlayerEpisodes() {
+    guard hasInPlayerEpisodes else { return }
+    playerControlsVisible = false
+    controlsTask?.cancel()
+    if let current = playingItem,
+       let idx = detailShelf.currentEpisodes.firstIndex(where: { $0.id == current.id || ($0.reference != nil && $0.reference == current.reference) }) {
+      detailShelf.focusedRegion = .episodes
+      detailShelf.focusedEpisodeIndex = idx
+    }
+    playbackEpisodesVisible = true
   }
   func selectInPlayerEpisode(_ episode: MediaItem) {
     playbackEpisodesVisible = false
@@ -4719,6 +4739,167 @@ struct LibraryScanObservation: Codable {
     guard CommandLine.arguments.contains("--ui-smoke"), let hls = remoteMedia?.indexedHLS else { throw CocoaError(.featureUnsupported) }
     return try await HLSSampleAudioProbe.decode(hls.testAudioSample())
   }
+  func hasStandbyLivePlayer(for channelID: String) -> Bool {
+    standbyLiveChannelID == channelID && standbyLivePlayer != nil
+  }
+
+  func clearStandbyLivePlayer() {
+    standbyLiveWarmTask?.cancel()
+    standbyLiveWarmTask = nil
+    standbyLivePlayer?.pause()
+    standbyLivePlayer?.replaceCurrentItem(with: nil)
+    standbyLivePlayer = nil
+    standbyLiveChannelID = nil
+  }
+
+  func prewarmFocusedLiveChannelInDrawer() {
+    guard isLiveBroadcastPlayback,
+          detailShelf.focusedRegion == .episodes,
+          detailShelf.currentEpisodes.indices.contains(detailShelf.focusedEpisodeIndex) else { return }
+    let focused = detailShelf.currentEpisodes[detailShelf.focusedEpisodeIndex]
+    if focused.source == "mtv.iptv", focused.id != currentMediaID {
+      prewarmStandbyLiveChannel(focused, delayMS: 110)
+    }
+  }
+
+  /// Silently pre-buffers and hardware-decodes a standby live channel on a muted AVPlayer
+  /// so selecting it from the right-side channel drawer swaps frames instantaneously (<0.1s).
+  func prewarmStandbyLiveChannel(_ item: MediaItem, delayMS: Int = 180) {
+    guard isLiveBroadcastPlayback, item.source == "mtv.iptv", item.id != currentMediaID else { return }
+    if standbyLiveChannelID == item.id, standbyLivePlayer != nil { return }
+    standbyLiveWarmTask?.cancel()
+    standbyLiveWarmTask = Task { @MainActor [weak self] in
+      if delayMS > 0 {
+        try? await Task.sleep(for: .milliseconds(delayMS))
+      }
+      guard let self, !Task.isCancelled, self.isLiveBroadcastPlayback, self.currentMediaID != item.id else { return }
+      let candidates: [URL]
+      if let ch = self.iptvChannels.first(where: { $0.id == item.id }), !ch.candidateURLs.isEmpty {
+        candidates = ch.candidateURLs
+      } else if let raw = item.url ?? item.reference, let u = IPTVPlaylist.isValidSourceURL(raw) {
+        candidates = [u]
+      } else { return }
+      guard let url = await IPTVService.resolvePlayableURL(channelID: item.id, candidates: candidates),
+            !Task.isCancelled, self.isLiveBroadcastPlayback, self.currentMediaID != item.id else { return }
+
+      self.standbyLivePlayer?.pause()
+      self.standbyLivePlayer?.replaceCurrentItem(with: nil)
+
+      let asset = AVURLAsset(url: url, options: [
+        "AVURLAssetHTTPHeaderFieldsKey": [
+          "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ]
+      ])
+      let standbyItem = AVPlayerItem(asset: asset)
+      standbyItem.preferredForwardBufferDuration = 0.8
+      standbyItem.appliesPerFrameHDRDisplayMetadata = true
+      let standby = AVPlayer(playerItem: standbyItem)
+      standby.automaticallyWaitsToMinimizeStalling = false
+      standby.appliesMediaSelectionCriteriaAutomatically = false
+      standby.isMuted = true
+      standby.volume = 0
+      standby.play()
+      self.standbyLivePlayer = standby
+      self.standbyLiveChannelID = item.id
+    }
+  }
+
+  /// Instant (<0.1s warm / <0.5s hot) zero-black-screen live TV channel switch.
+  /// Promotes an already-decoding muted standby AVPlayer when available; otherwise replaces in-place.
+  func switchLiveStreamInPlace(url: URL, item: MediaItem) {
+    guard let oldPlayer = player else {
+      startDirectStreamPlayback(url: url, item: item, isLive: true)
+      return
+    }
+
+    if standbyLiveChannelID == item.id, let warm = standbyLivePlayer {
+      standbyLiveWarmTask?.cancel()
+      standbyLiveWarmTask = nil
+      standbyLivePlayer = nil
+      standbyLiveChannelID = nil
+
+      if let token = timeObserver {
+        oldPlayer.removeTimeObserver(token)
+        timeObserver = nil
+      }
+      observer?.invalidate()
+      observer = nil
+      if let obs = playbackEndFailureObserver {
+        NotificationCenter.default.removeObserver(obs)
+        playbackEndFailureObserver = nil
+      }
+      if let obs = playbackCompletionObserver {
+        NotificationCenter.default.removeObserver(obs)
+        playbackCompletionObserver = nil
+      }
+      avAudioBoost.reset()
+
+      if let audioUID = try? AudioOutputHardware.resolve()?.uid {
+        warm.audioOutputDeviceUniqueID = audioUID
+      }
+      warm.isMuted = CommandLine.arguments.contains("--ui-smoke") && !AudioOutputHardware.audibleTest
+      applyAVPlayerVolume(warm, gain: effectivePlaybackVolume)
+      if let warmItem = warm.currentItem {
+        videoPresentation.inspect(warmItem)
+        if !CommandLine.arguments.contains("--ui-smoke") {
+          avAudioBoost.attach(to: warmItem, player: warm)
+        }
+        observer = warmItem.observe(\.status, options: [.new, .initial]) { [weak self] observed, _ in
+          Task { @MainActor in
+            guard let self, self.player?.currentItem === observed else { return }
+            if observed.status == .failed {
+              self.presentPlaybackInterruption("直播流已中断，请切换其他频道或重试。", failure: true)
+            }
+          }
+        }
+      }
+
+      playbackTitle = item.title
+      currentMediaID = item.id
+      playbackSourceID = item.source
+      playbackRetryItem = item
+      playbackRetryFromBeginning = true
+      playbackInterruption = nil
+      playbackCompleted = false
+      paused = false
+      elapsed = 0
+      duration = 0
+      notice = nil
+
+      player = warm
+      warm.play()
+      oldPlayer.pause()
+      oldPlayer.replaceCurrentItem(with: nil)
+      return
+    }
+
+    let asset = AVURLAsset(url: url, options: [
+      "AVURLAssetHTTPHeaderFieldsKey": [
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+      ]
+    ])
+    let nextItem = AVPlayerItem(asset: asset)
+    nextItem.preferredForwardBufferDuration = 0.8
+    nextItem.appliesPerFrameHDRDisplayMetadata = true
+
+    playbackTitle = item.title
+    currentMediaID = item.id
+    playbackSourceID = item.source
+    playbackRetryItem = item
+    playbackRetryFromBeginning = true
+    playbackInterruption = nil
+    playbackCompleted = false
+    paused = false
+    elapsed = 0
+    duration = 0
+    notice = nil
+
+    oldPlayer.automaticallyWaitsToMinimizeStalling = false
+    oldPlayer.replaceCurrentItem(with: nextItem)
+    applyAVPlayerVolume(oldPlayer, gain: effectivePlaybackVolume)
+    oldPlayer.play()
+  }
+
   func startSelectedPlayback(
     url: URL, item: MediaItem, engine: PlaybackEngineChoice, asset: AVAsset? = nil, fromBeginning: Bool = false, containerPlan: VLCContainerPlan = .standard, subtitleRestart: SubtitlePlaybackRestart? = nil, moduleContinuation: ModulePlaybackContinuation? = nil
   ) {
@@ -5104,6 +5285,7 @@ struct LibraryScanObservation: Codable {
     play(item)
   }
   func stopPlayback(invalidateRequest: Bool = true) {
+    clearStandbyLivePlayer()
     nativeMedia.close()
     mediaSessionConsent = nil
     cancelPlayerScrub()

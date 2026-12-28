@@ -29,7 +29,7 @@ enum LocalChromeQuark {
   }
   /// The app calls this only after profile/path checks; tests supply their own SQLite fixture.
   static func readDatabase(_ file: URL, provider: String = "mtv.quark", unlock: () throws -> Data = { try storagePassword() }) throws -> PluginSession {
-    guard ["mtv.quark", "mtv.bilibili"].contains(provider) else { throw MTVError.message("不支持此平台") }
+    guard ["mtv.quark", "mtv.bilibili", "mtv.youtube"].contains(provider) else { throw MTVError.message("不支持此平台") }
     var database: OpaquePointer?
     guard sqlite3_open_v2(file.path, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let database else {
       if let database { sqlite3_close(database) }
@@ -42,9 +42,24 @@ enum LocalChromeQuark {
       sqlite3_step(meta) == SQLITE_ROW { version = Int(sqlite3_column_int(meta, 0)) }
     sqlite3_finalize(meta)
     guard (23...24).contains(version) else { throw MTVError.message(L("暂不支持此Chrome资料版本（\(version)）。请更新MacTV或选择扫码登录。")) }
-    let hosts = provider == "mtv.quark" ? "'.quark.cn','drive.quark.cn','.drive.quark.cn'" : "'.bilibili.com','api.bilibili.com','.api.bilibili.com'"
-    let names = provider == "mtv.quark" ? "'__pus','__puus','__kps','__uid'" : "'SESSDATA','bili_jct','DedeUserID','DedeUserID__ckMd5'"
-    let sql = "SELECT host_key,name,value,encrypted_value,path,expires_utc FROM cookies WHERE host_key IN (\(hosts)) AND name IN (\(names)) AND path='/' LIMIT 17"
+    let hosts: String
+    let names: String
+    let rowLimit: Int
+    switch provider {
+    case "mtv.quark":
+      hosts = "'.quark.cn','drive.quark.cn','.drive.quark.cn'"
+      names = "'__pus','__puus','__kps','__uid'"
+      rowLimit = 17
+    case "mtv.youtube":
+      hosts = "'.youtube.com','www.youtube.com'"
+      names = "'SAPISID','__Secure-3PAPISID','__Secure-1PAPISID','SID','__Secure-3PSID','__Secure-1PSID','HSID','SSID','APISID','LOGIN_INFO','PREF','SOCS','CONSENT','VISITOR_INFO1_LIVE','SIDCC','__Secure-1PSIDCC','__Secure-3PSIDCC','__Secure-1PSIDTS','__Secure-3PSIDTS'"
+      rowLimit = 32
+    default:
+      hosts = "'.bilibili.com','api.bilibili.com','.api.bilibili.com'"
+      names = "'SESSDATA','bili_jct','DedeUserID','DedeUserID__ckMd5'"
+      rowLimit = 17
+    }
+    let sql = "SELECT host_key,name,value,encrypted_value,path,expires_utc FROM cookies WHERE host_key IN (\(hosts)) AND name IN (\(names)) AND path='/' LIMIT \(rowLimit)"
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw MTVError.message("Chrome会话库结构尚不支持，请使用扫码登录") }
     defer { sqlite3_finalize(statement) }
@@ -56,7 +71,7 @@ enum LocalChromeQuark {
     var step = sqlite3_step(statement)
     while step == SQLITE_ROW {
       defer { step = sqlite3_step(statement) }
-      guard rows.count < 16 else { throw MTVError.message("Chrome平台会话存在冲突，请重新登录") }
+      guard rows.count < rowLimit else { throw MTVError.message("Chrome平台会话存在冲突，请重新登录") }
       let host = text(0), name = text(1), clear = text(2), bytes = Int(sqlite3_column_bytes(statement, 3))
       let expiryRaw = sqlite3_column_int64(statement, 5)
       let expiry = expiryRaw > 0 ? Double(expiryRaw) / 1_000_000 - 11_644_473_600 : nil
@@ -66,9 +81,21 @@ enum LocalChromeQuark {
       rows.append(Row(host: host, name: name, clear: clear, encrypted: encrypted, expiry: expiry))
     }
     guard step == SQLITE_DONE else { throw MTVError.message("Chrome资料正在更新，请稍后重试") }
-    let required = provider == "mtv.quark" ? Set(["__pus", "__puus"]) : Set(["SESSDATA"])
+    let required: Set<String>
+    let missingMessage: String
+    switch provider {
+    case "mtv.quark":
+      required = ["__pus", "__puus"]
+      missingMessage = "这份Chrome资料没有有效的夸克登录。请先在这台Mac的Chrome登录夸克网盘，再导入。"
+    case "mtv.youtube":
+      required = ChromeYouTubeSessionImport.requiredAuthNames
+      missingMessage = "这份Chrome资料没有有效的YouTube登录。请先在这台Mac的Chrome登录YouTube，再导入。"
+    default:
+      required = ["SESSDATA"]
+      missingMessage = "这份Chrome资料没有有效的B站登录。请先在Chrome登录哔哩哔哩，再导入。"
+    }
     guard rows.contains(where: { required.contains($0.name) && (!$0.clear.isEmpty || !$0.encrypted.isEmpty) }) else {
-      throw MTVError.message(provider == "mtv.quark" ? "这份Chrome资料没有有效的夸克登录。请先在这台Mac的Chrome登录夸克网盘，再导入。" : "这份Chrome资料没有有效的B站登录。请先在Chrome登录哔哩哔哩，再导入。")
+      throw MTVError.message(missingMessage)
     }
     var entries: [[String: Any]] = [], secret: Data?
     for row in rows {

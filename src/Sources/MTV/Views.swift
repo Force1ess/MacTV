@@ -1455,26 +1455,11 @@ struct RootView: View {
     )
   }
 
-  private func pluginGridRowView(rowIndex: Int, rowItems: [PluginRecord?]) -> some View {
+  private func pluginGridRowView(rowIndex: Int, rowItems: [PluginRecord]) -> some View {
     let focusRow = rowIndex + 1
     return HStack(alignment: .top, spacing: 22) {
-      ForEach(Array(rowItems.enumerated()), id: \.offset) { colIndex, entry in
-        if let plugin = entry {
-          pluginFramelessTile(plugin, row: focusRow, column: colIndex)
-        } else {
-          framelessIconTile(
-            title: L("管理插件"),
-            icon: nil,
-            fallbackSymbol: "puzzlepiece.extension",
-            fallbackColors: [.indigo, .purple],
-            selected: model.focus.row == focusRow && model.focus.column == colIndex,
-            action: {
-              model.focus.select(row: focusRow, column: colIndex)
-              model.activate()
-            },
-            hover: { model.focus.select(row: focusRow, column: colIndex) }
-          )
-        }
+      ForEach(Array(rowItems.enumerated()), id: \.element.id) { colIndex, plugin in
+        pluginFramelessTile(plugin, row: focusRow, column: colIndex)
       }
       if rowItems.count < 6 {
         ForEach(0..<(6 - rowItems.count), id: \.self) { _ in

@@ -14,7 +14,9 @@ const plugin = {
         name_asc: 'file_type:asc,file_name:asc',
         name_desc: 'file_type:asc,file_name:desc',
         date_desc: 'file_type:asc,updated_at:desc',
+        date_asc: 'file_type:asc,updated_at:asc',
         size_desc: 'file_type:asc,file_size:desc',
+        size_asc: 'file_type:asc,file_size:asc',
       };
       const sortExpr = (typeof input.sort === 'string' && Object.prototype.hasOwnProperty.call(sortMap, input.sort))
         ? sortMap[input.sort]

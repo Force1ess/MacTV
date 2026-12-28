@@ -70,6 +70,7 @@ public enum ChromePlatformSession {
     switch try JSONDecoder().decode(Identity.self, from: data).provider {
     case "mtv.quark": return try JSONDecoder().decode(ChromeQuarkSessionImport.self, from: data).session()
     case "mtv.bilibili": return try JSONDecoder().decode(ChromeBilibiliSessionImport.self, from: data).session()
+    case "mtv.youtube": return try JSONDecoder().decode(ChromeYouTubeSessionImport.self, from: data).session()
     default: throw MTVError.message("不支持此平台的Chrome导入")
     }
   }
@@ -77,6 +78,7 @@ public enum ChromePlatformSession {
     switch session.pluginID {
     case "mtv.quark": return try await QuarkImportedSessionValidator.verify(session)
     case "mtv.bilibili": return try await BilibiliImportedSessionValidator.verify(session)
+    case "mtv.youtube": return session
     default: throw MTVError.message("不支持此平台的Chrome导入")
     }
   }

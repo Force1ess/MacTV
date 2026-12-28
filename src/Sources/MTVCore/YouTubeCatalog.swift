@@ -27,6 +27,8 @@ public struct YouTubeVideoEntry: Equatable, Identifiable, Sendable {
 }
 
 public enum YouTubeChannelFeed: String, CaseIterable, Sendable {
+  case home = "home"
+  case subscriptions = "subscriptions"
   case featured = "featured"
   case hdr4k = "4khdr"
   case tech = "tech"
@@ -36,7 +38,9 @@ public enum YouTubeChannelFeed: String, CaseIterable, Sendable {
 
   public var title: String {
     switch self {
-    case .featured: "推荐精选"
+    case .home: "账号推荐"
+    case .subscriptions: "我的订阅"
+    case .featured: "精选 4K"
     case .hdr4k: "4K HDR"
     case .tech: "科技评测"
     case .gaming: "游戏实况"
@@ -47,6 +51,8 @@ public enum YouTubeChannelFeed: String, CaseIterable, Sendable {
 
   public var symbol: String {
     switch self {
+    case .home: "person.crop.circle.badge.checkmark"
+    case .subscriptions: "bell.badge"
     case .featured: "sparkles"
     case .hdr4k: "4k.tv"
     case .tech: "cpu"
@@ -56,9 +62,14 @@ public enum YouTubeChannelFeed: String, CaseIterable, Sendable {
     }
   }
 
+  public var requiresAccount: Bool {
+    self == .home || self == .subscriptions
+  }
+
   public var searchQuery: String {
     switch self {
-    case .featured: "4K HDR 纪录片 科技 电影 精选"
+    case .home, .featured: "4K HDR 纪录片 科技 电影 精选"
+    case .subscriptions: "4K HDR documentary Apple cinema 2026"
     case .hdr4k: "4K HDR documentary Apple cinema 2026"
     case .tech: "苹果 Mac 评测 4K review"
     case .gaming: "塞尔达 GTA6 Switch 2 4K 实机"
@@ -192,6 +203,97 @@ public enum YouTubeCatalog {
       }
       results.append(YouTubeVideoEntry(id: id, title: title, channel: channel, durationSeconds: dur, viewCount: views, thumbnailURL: thumbURL))
     }
+    return results
+  }
+
+  /// Extracts videos directly from YouTube web page HTML (`var ytInitialData = {...};`)
+  /// — supports both personalized Home recommendations (`https://www.youtube.com/`) and Subscriptions.
+  public static func parseWebInitialDataHTML(_ html: String, limit: Int = 36) -> [YouTubeVideoEntry] {
+    let markers = ["var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = "]
+    var jsonSubstring: Substring?
+    for marker in markers {
+      if let range = html.range(of: marker) {
+        let after = html[range.upperBound...]
+        if let end = after.range(of: ";</script>") {
+          jsonSubstring = after[..<end.lowerBound]
+          break
+        }
+      }
+    }
+    guard let raw = jsonSubstring,
+          let data = String(raw).data(using: .utf8),
+          let root = try? JSONSerialization.jsonObject(with: data) else {
+      return []
+    }
+    var seen = Set<String>()
+    var results: [YouTubeVideoEntry] = []
+
+    func plainText(_ obj: Any?) -> String {
+      if let s = obj as? String { return s }
+      guard let dict = obj as? [String: Any] else { return "" }
+      if let simple = dict["simpleText"] as? String { return simple }
+      if let runs = dict["runs"] as? [[String: Any]] {
+        return runs.compactMap { $0["text"] as? String }.joined()
+      }
+      if let content = dict["content"] as? String { return content }
+      return ""
+    }
+
+    func parseDurationText(_ text: String) -> Int? {
+      let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":").compactMap { Int($0) }
+      if parts.count == 2 { return parts[0] * 60 + parts[1] }
+      if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
+      return nil
+    }
+
+    func visit(_ node: Any) {
+      guard results.count < limit else { return }
+      if let arr = node as? [Any] {
+        for item in arr { visit(item) }
+        return
+      }
+      guard let dict = node as? [String: Any] else { return }
+
+      if let vr = (dict["videoRenderer"] as? [String: Any]) ?? (dict["gridVideoRenderer"] as? [String: Any]) {
+        if let id = vr["videoId"] as? String, isValidVideoID(id), seen.insert(id).inserted {
+          let title = plainText(vr["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+          if !title.isEmpty {
+            let channel = plainText(vr["ownerText"]).isEmpty ? plainText(vr["shortBylineText"]) : plainText(vr["ownerText"])
+            let dur = parseDurationText(plainText(vr["lengthText"]))
+            var thumb = URL(string: "https://i.ytimg.com/vi/\(id)/hq720.jpg")!
+            if let thDict = vr["thumbnail"] as? [String: Any],
+               let thumbs = thDict["thumbnails"] as? [[String: Any]],
+               let best = thumbs.last(where: { ($0["url"] as? String)?.hasPrefix("https://") == true }),
+               let urlStr = best["url"] as? String,
+               let parsed = URL(string: urlStr) {
+              thumb = parsed
+            }
+            results.append(YouTubeVideoEntry(id: id, title: title, channel: channel, durationSeconds: dur, viewCount: nil, thumbnailURL: thumb))
+          }
+        }
+      } else if let lockup = dict["lockupViewModel"] as? [String: Any],
+                let id = lockup["contentId"] as? String, isValidVideoID(id), seen.insert(id).inserted {
+        let meta = (lockup["metadata"] as? [String: Any])?["lockupMetadataViewModel"] as? [String: Any]
+        let title = plainText(meta?["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty {
+          var channel = ""
+          if let rows = ((meta?["metadata"] as? [String: Any])?["contentMetadataViewModel"] as? [String: Any])?["metadataRows"] as? [[String: Any]],
+             let firstRow = rows.first,
+             let parts = firstRow["metadataParts"] as? [[String: Any]],
+             let firstPart = parts.first {
+            channel = plainText(firstPart["text"])
+          }
+          let thumb = URL(string: "https://i.ytimg.com/vi/\(id)/hq720.jpg")!
+          results.append(YouTubeVideoEntry(id: id, title: title, channel: channel, durationSeconds: nil, viewCount: nil, thumbnailURL: thumb))
+        }
+      }
+
+      for (_, value) in dict {
+        visit(value)
+      }
+    }
+
+    visit(root)
     return results
   }
 }

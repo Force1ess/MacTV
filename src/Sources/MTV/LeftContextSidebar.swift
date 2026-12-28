@@ -1,37 +1,49 @@
 import MTVCore
 import SwiftUI
 
-enum QuarkSortOrder: String, CaseIterable, Identifiable {
-  case nameAsc = "name_asc"
-  case nameDesc = "name_desc"
-  case dateDesc = "date_desc"
-  case sizeDesc = "size_desc"
+enum QuarkSortField: String, CaseIterable, Identifiable {
+  case name = "name"
+  case date = "date"
+  case size = "size"
 
   var id: String { rawValue }
 
   var title: String {
     switch self {
-    case .nameAsc: L("名称 A → Z")
-    case .nameDesc: L("名称 Z → A")
-    case .dateDesc: L("最新修改")
-    case .sizeDesc: L("文件大小")
+    case .name: L("名称")
+    case .date: L("修改日期")
+    case .size: L("文件大小")
     }
   }
 
   var symbol: String {
     switch self {
-    case .nameAsc: "text.alignleft"
-    case .nameDesc: "arrow.up.arrow.down"
-    case .dateDesc: "clock"
-    case .sizeDesc: "internaldrive"
+    case .name: "text.alignleft"
+    case .date: "clock"
+    case .size: "internaldrive"
     }
   }
 
-  static func load() -> Self {
-    guard !CommandLine.arguments.contains("--ui-smoke"),
-      let raw = UserDefaults.standard.string(forKey: "mtv.quark.sortOrder"),
-      let value = Self(rawValue: raw) else { return .nameAsc }
-    return value
+  var defaultAscending: Bool {
+    self == .name
+  }
+
+  func serverSortKey(ascending: Bool) -> String {
+    switch self {
+    case .name: ascending ? "name_asc" : "name_desc"
+    case .date: ascending ? "date_asc" : "date_desc"
+    case .size: ascending ? "size_asc" : "size_desc"
+    }
+  }
+
+  static func load() -> (field: Self, ascending: Bool) {
+    guard !CommandLine.arguments.contains("--ui-smoke") else { return (.name, true) }
+    if let raw = UserDefaults.standard.string(forKey: "mtv.quark.sortField"),
+       let field = Self(rawValue: raw) {
+      let asc = UserDefaults.standard.object(forKey: "mtv.quark.sortAsc") as? Bool ?? field.defaultAscending
+      return (field, asc)
+    }
+    return (.name, true)
   }
 }
 
@@ -56,8 +68,8 @@ extension AppModel {
     plugins.filter { $0.id != "mtv.bilibili" && $0.id != "mtv.quark" }
   }
 
-  var appPluginRows: [[PluginRecord?]] {
-    let entries: [PluginRecord?] = appPlugins.map { Optional($0) } + [nil]
+  var appPluginRows: [[PluginRecord]] {
+    let entries = appPlugins
     return stride(from: 0, to: entries.count, by: 6).map {
       Array(entries[$0..<min($0 + 6, entries.count)])
     }
@@ -99,7 +111,7 @@ extension AppModel {
       return LT(bilibiliChannel.title)
     }
     if activePlugin?.id == "mtv.quark" {
-      return quarkSortOrder.title
+      return quarkSortField.title + " " + (quarkSortAscending ? "↑" : "↓")
     }
     if activePlugin?.id == "mtv.retroarch" {
       if !search.isEmpty { return L("搜索：") + search }
@@ -119,18 +131,25 @@ extension AppModel {
     }
     if activePlugin?.id == "mtv.netease" {
       if !search.isEmpty { return L("搜索：") + search }
+      if neteasePersonalFeed == "daily" { return L("每日推荐") }
+      if neteasePersonalFeed == "liked" { return L("我喜欢的音乐") }
       return neteaseChart.title
     }
     return moduleTitle
   }
 
-  func setQuarkSortOrder(_ order: QuarkSortOrder) {
-    let changed = quarkSortOrder != order
-    quarkSortOrder = order
-    if !CommandLine.arguments.contains("--ui-smoke") {
-      UserDefaults.standard.set(order.rawValue, forKey: "mtv.quark.sortOrder")
+  func selectQuarkSortField(_ field: QuarkSortField) {
+    if quarkSortField == field {
+      quarkSortAscending.toggle()
+    } else {
+      quarkSortField = field
+      quarkSortAscending = field.defaultAscending
     }
-    if changed && activePlugin?.id == "mtv.quark" {
+    if !CommandLine.arguments.contains("--ui-smoke") {
+      UserDefaults.standard.set(quarkSortField.rawValue, forKey: "mtv.quark.sortField")
+      UserDefaults.standard.set(quarkSortAscending, forKey: "mtv.quark.sortAsc")
+    }
+    if activePlugin?.id == "mtv.quark" {
       focusFirstModuleItemOnLoad = true
       loadModule()
     }
@@ -464,18 +483,20 @@ extension AppModel {
   }
 
   private var quarkSidebarSections: [ContextSidebarSection] {
-    let sortItems: [ContextSidebarItem] = QuarkSortOrder.allCases.map { order in
-      ContextSidebarItem(
-        id: "quark.sort.\(order.rawValue)",
-        title: order.title,
+    let sortItems: [ContextSidebarItem] = QuarkSortField.allCases.map { field in
+      let active = quarkSortField == field
+      let arrow = active ? (quarkSortAscending ? "↑" : "↓") : nil
+      return ContextSidebarItem(
+        id: "quark.sort.\(field.rawValue)",
+        title: field.title,
         subtitle: nil,
-        symbol: order.symbol,
-        isActive: quarkSortOrder == order,
-        badge: nil
+        symbol: field.symbol,
+        isActive: active,
+        badge: arrow
       ) { [weak self] in
         guard let self else { return }
         self.closeContextSidebar(restoreFocus: false)
-        self.setQuarkSortOrder(order)
+        self.selectQuarkSortField(field)
       }
     }
 
@@ -919,20 +940,70 @@ extension AppModel {
       }
     )
 
-    return [
-      ContextSidebarSection(id: "yt.s.feeds", title: L("频道精选"), items: feedItems),
+    var sections = [
+      ContextSidebarSection(id: "yt.s.feeds", title: L("频道"), items: feedItems),
       ContextSidebarSection(id: "yt.s.tools", title: L("工具"), items: toolItems),
     ]
+    if let plugin = activePlugin {
+      let signedIn = login.savedSessions.contains(plugin.id) || YouTubeService.isSignedIn()
+      let acctItem = ContextSidebarItem(
+        id: "yt.account",
+        title: signedIn ? L("已登录 · Chrome") : L("从 Chrome 导入登录"),
+        subtitle: signedIn ? L("管理 YouTube 账号") : L("解锁账号推荐与订阅流"),
+        symbol: "person.crop.circle",
+        isActive: signedIn,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.showLogin(plugin)
+      }
+      sections.append(ContextSidebarSection(id: "yt.s.account", title: L("账号"), items: [acctItem]))
+    }
+    return sections
   }
 
   private var neteaseSidebarSections: [ContextSidebarSection] {
+    let neSignedIn = login.savedSessions.contains("mtv.netease") || NetEaseMusicService.isSignedIn()
+    var personalItems: [ContextSidebarItem] = []
+    if neSignedIn {
+      personalItems.append(
+        ContextSidebarItem(
+          id: "ne.personal.daily",
+          title: L("每日推荐"),
+          subtitle: nil,
+          symbol: "sun.max.fill",
+          isActive: search.isEmpty && neteasePersonalFeed == "daily",
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.selectNetEasePersonalFeed("daily")
+        }
+      )
+      personalItems.append(
+        ContextSidebarItem(
+          id: "ne.personal.liked",
+          title: L("我喜欢的音乐"),
+          subtitle: nil,
+          symbol: "heart.fill",
+          isActive: search.isEmpty && neteasePersonalFeed == "liked",
+          badge: nil
+        ) { [weak self] in
+          guard let self else { return }
+          self.closeContextSidebar(restoreFocus: false)
+          self.selectNetEasePersonalFeed("liked")
+        }
+      )
+    }
+
     let chartItems: [ContextSidebarItem] = NetEaseChart.allCases.map { chart in
       ContextSidebarItem(
         id: "ne.chart.\(chart.rawValue)",
         title: chart.title,
         subtitle: nil,
         symbol: chart.symbol,
-        isActive: search.isEmpty && neteaseChart == chart,
+        isActive: search.isEmpty && neteasePersonalFeed.isEmpty && neteaseChart == chart,
         badge: nil
       ) { [weak self] in
         guard let self else { return }
@@ -1001,10 +1072,29 @@ extension AppModel {
       }
     )
 
-    return [
-      ContextSidebarSection(id: "ne.s.charts", title: L("网易云榜单"), items: chartItems),
-      ContextSidebarSection(id: "ne.s.tools", title: L("搜索与刷新"), items: toolItems),
-    ]
+    var sections: [ContextSidebarSection] = []
+    if !personalItems.isEmpty {
+      sections.append(ContextSidebarSection(id: "ne.s.personal", title: L("我的音乐"), items: personalItems))
+    }
+    sections.append(ContextSidebarSection(id: "ne.s.charts", title: L("网易云榜单"), items: chartItems))
+    sections.append(ContextSidebarSection(id: "ne.s.tools", title: L("工具"), items: toolItems))
+    if let plugin = activePlugin {
+      let nick = NetEaseMusicService.savedNickname()
+      let acctItem = ContextSidebarItem(
+        id: "ne.account",
+        title: neSignedIn ? (nick ?? L("已登录")) : L("扫码登录"),
+        subtitle: neSignedIn ? L("管理网易云音乐账号") : L("解锁每日推荐、歌单与 VIP"),
+        symbol: "person.crop.circle",
+        isActive: neSignedIn,
+        badge: nil
+      ) { [weak self] in
+        guard let self else { return }
+        self.closeContextSidebar(restoreFocus: false)
+        self.showLogin(plugin)
+      }
+      sections.append(ContextSidebarSection(id: "ne.s.account", title: L("账号"), items: [acctItem]))
+    }
+    return sections
   }
 
   func openContextSidebar() {

@@ -58,16 +58,26 @@ import SwiftUI
     importLocalChromeProfile(matching[0])
     return true
   }
-  var supportsChromeImport: Bool { ["mtv.quark", "mtv.bilibili"].contains(plugin?.id ?? "") }
+  var supportsChromeImport: Bool { ["mtv.quark", "mtv.bilibili", "mtv.youtube"].contains(plugin?.id ?? "") }
   var authorizationHost: String? {
     guard let address = challenge?.qrURL, let url = URL(string: address) else { return nil }
     return url.host
   }
   var buttons: [String] {
-    if state == "chromeAuthorization" { return ["授权并导入", "扫码登录", "关闭"] }
-    if state == "chromeProfiles" { return chromeProfiles.map(\.title) + ["打开访问授权", "重新检测", "在Chrome登录", "通过Chrome扩展导入", "扫码登录", "关闭"] }
+    if state == "chromeAuthorization" {
+      return plugin?.id == "mtv.youtube" ? ["授权并导入", "关闭"] : ["授权并导入", "扫码登录", "关闭"]
+    }
+    if state == "chromeProfiles" {
+      if plugin?.id == "mtv.youtube" {
+        return chromeProfiles.map(\.title) + ["打开访问授权", "重新检测", "在Chrome登录", "关闭"]
+      }
+      return chromeProfiles.map(\.title) + ["打开访问授权", "重新检测", "在Chrome登录", "通过Chrome扩展导入", "扫码登录", "关闭"]
+    }
     if state == "authorized" || state == "stored" {
       let revoke = !isFixture && plugin?.id == "mtv.quark" && FirstPartyMediaScope.quarkHosts.contains { MediaSessionApprovalStore().permits(pluginID: "mtv.quark", host: $0) }
+      if plugin?.id == "mtv.youtube" {
+        return ["完成", "从Chrome导入", "退出登录"]
+      }
       return ["完成", "重新登录", "退出登录"] + (supportsChromeImport ? ["从Chrome导入"] : []) + (revoke ? ["撤销播放会话授权"] : [])
     }
     var titles = ["刷新二维码", "关闭"]
@@ -85,10 +95,21 @@ import SwiftUI
   var displayedMessage: String { LT(message) }
   func accountTitle(for plugin: PluginRecord) -> String {
     if accountErrors[plugin.id] != nil { return L("登录异常") }
+    if plugin.id == "mtv.netease" {
+      if savedSessions.contains(plugin.id) {
+        if let nick = NetEaseMusicService.savedNickname(), !nick.isEmpty { return nick }
+        return L("已登录")
+      }
+      return L("扫码登录")
+    }
+    if plugin.id == "mtv.youtube" {
+      return savedSessions.contains(plugin.id) ? L("已登录 · Chrome") : L("从 Chrome 导入")
+    }
     return savedSessions.contains(plugin.id) ? L("管理登录") : L("扫码登录")
   }
   func refresh(_ plugin: PluginRecord) {
-    guard plugin.manifest.authentication != nil else { return }
+    let isNativeAuth = plugin.id == "mtv.youtube" || plugin.id == "mtv.netease"
+    guard plugin.manifest.authentication != nil || isNativeAuth else { return }
     let version = UUID()
     refreshVersions[plugin.id] = version
     Task {
@@ -97,7 +118,7 @@ import SwiftUI
           guard let session = try PluginSessionStore().load(pluginID: plugin.id) else {
             return false
           }
-          try session.validate(for: plugin.manifest)
+          if !isNativeAuth { try session.validate(for: plugin.manifest) }
           return true
         }.value
         guard refreshVersions[plugin.id] == version else { return }
@@ -121,12 +142,22 @@ import SwiftUI
       state = "stored"
       message = "已保存登录。你可以直接使用，或重新登录其他账号。"
       selectedButton = 0
+    } else if plugin.id == "mtv.youtube" {
+      beginLocalChromeImport()
     } else {
       generate()
     }
   }
   func generate() {
     guard let plugin else { return }
+    if plugin.id == "mtv.youtube" {
+      beginLocalChromeImport()
+      return
+    }
+    if plugin.id == "mtv.netease" {
+      generateNetEaseQR()
+      return
+    }
     task?.cancel()
     generation = UUID()
     let current = generation
@@ -203,6 +234,76 @@ import SwiftUI
       }
     }
   }
+  private func generateNetEaseQR() {
+    guard let plugin, plugin.id == "mtv.netease" else { return }
+    task?.cancel()
+    generation = UUID()
+    let current = generation
+    state = "loading"
+    message = L("正在生成网易云音乐登录二维码…")
+    qrImage = nil
+    challenge = nil
+    selectedButton = 1
+    task = Task {
+      do {
+        let unikey = try await NetEaseMusicService.createQRUnikey()
+        guard !Task.isCancelled, generation == current else { return }
+        let qrURL = "https://music.163.com/login?codekey=\(unikey)"
+        guard let image = Self.renderQR(qrURL) else {
+          throw MTVError.message(L("无法生成二维码图像"))
+        }
+        qrImage = image
+        state = "waiting"
+        message = L("请使用手机「网易云音乐」App 扫码登录")
+        for _ in 0..<90 {
+          try await Task.sleep(for: .seconds(2))
+          guard !Task.isCancelled, generation == current else { return }
+          let poll = try await NetEaseMusicService.pollQRStatus(key: unikey)
+          guard !Task.isCancelled, generation == current else { return }
+          switch poll.code {
+          case 800:
+            state = "expired"
+            message = L("二维码已过期，请刷新重试")
+            qrImage = nil
+            return
+          case 801:
+            state = "waiting"
+          case 802:
+            state = "scanned"
+            message = L("已扫码，请在手机上点击确认登录")
+          case 803:
+            guard let cookie = poll.cookie else {
+              throw MTVError.message(L("网易云未返回有效登录凭据，请重新扫码"))
+            }
+            let session = PluginSession(pluginID: "mtv.netease", domains: ["music.163.com"], cookie: cookie, expiresAt: nil)
+            try await Task.detached { try PluginSessionStore().save(session) }.value
+            let nickname = await NetEaseMusicService.fetchAndStoreAccountProfile(cookie: cookie)
+            guard !Task.isCancelled, generation == current else { return }
+            savedSessions.insert(plugin.id)
+            refreshVersions[plugin.id] = UUID()
+            accountErrors.removeValue(forKey: plugin.id)
+            state = "authorized"
+            message = nickname.map { L("欢迎回来，\($0)！登录状态已安全保存在本机。") } ?? L("网易云登录完成，已解锁每日推荐与个人歌单。")
+            qrImage = nil
+            selectedButton = 0
+            reloadOnClose = true
+            return
+          default:
+            break
+          }
+        }
+        state = "expired"
+        message = L("二维码已超时，请刷新重试")
+        qrImage = nil
+      } catch {
+        guard !Task.isCancelled, generation == current else { return }
+        state = "failed"
+        message = error.localizedDescription
+        qrImage = nil
+      }
+    }
+  }
+
   func close(reload: Bool = true) {
     chromeReadOperation?.cancel(); chromeReadOperation = nil
     task?.cancel()
@@ -324,7 +425,8 @@ import SwiftUI
   }
   func back() {
     if ["chromeProfiles", "chromeAuthorization"].contains(state), let plugin {
-      if isFixture { state = "waiting"; message = "离线二维码布局测试"; qrImage = Self.renderQR("https://example.invalid/mtv-login-ui-fixture") }
+      if plugin.id == "mtv.youtube" { close() }
+      else if isFixture { state = "waiting"; message = "离线二维码布局测试"; qrImage = Self.renderQR("https://example.invalid/mtv-login-ui-fixture") }
       else { present(plugin) }
     } else { close() }
   }
@@ -357,7 +459,7 @@ import SwiftUI
         guard !Task.isCancelled, generation == current else { return }
         stage = "platform-verification"; chromeImportDiagnostic = ["stage": stage]
         let verified = try await ChromePlatformSession.verify(imported)
-        try verified.validate(for: plugin.manifest)
+        if plugin.id != "mtv.youtube" { try verified.validate(for: plugin.manifest) }
         guard !Task.isCancelled, generation == current else { return }
         try await Task.detached { try PluginSessionStore().save(verified) }.value
         guard !Task.isCancelled, generation == current else { return }
@@ -370,7 +472,9 @@ import SwiftUI
         if stage == "cookie-read", (error as NSError).domain == NSOSStatusErrorDomain,
           [Int(errSecInteractionNotAllowed), Int(errSecAuthFailed)].contains((error as NSError).code) {
           state = "chromeAuthorization"
-          message = "需要先允许 MacTV 读取 Chrome 登录。选择“授权并导入”后才会打开系统提示，也可以扫码登录。"
+          message = plugin.id == "mtv.youtube"
+            ? "需要先允许 MacTV 读取 Chrome 中的 YouTube 登录。选择“授权并导入”后将从本机 Chrome 自动同步账号推荐与订阅。"
+            : "需要先允许 MacTV 读取 Chrome 登录。选择“授权并导入”后才会打开系统提示，也可以扫码登录。"
           selectedButton = 0
         } else {
           state = "failed"
@@ -434,6 +538,7 @@ import SwiftUI
       do {
         try await Task.detached { try PluginSessionStore().remove(pluginID: plugin.id) }.value
         guard generation == current else { return }
+        if plugin.id == "mtv.netease" { NetEaseMusicService.clearAccountMeta() }
         if plugin.id == "mtv.quark", !isFixture {
           MediaSessionApprovalStore().revokeAll(pluginID: plugin.id)
           onMediaSessionRevoked?()

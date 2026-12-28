@@ -73,7 +73,7 @@ extension AppModel {
         showToast(noteMessage)
       }
       rebuildFocus()
-      if focusFirstModuleItemOnLoad && !visibleItems.isEmpty && focus.row > 0 {
+      if focusFirstModuleItemOnLoad && !visibleItems.isEmpty {
         focusFirstModuleItemOnLoad = false
         focus.select(row: mediaFocusOffset, column: 0)
       }
@@ -215,6 +215,7 @@ extension AppModel {
         guard moduleGeneration == generation else { return }
         iptvChannels = channels
         iptvLoadedSourceID = source.id
+        IPTVService.prewarmChannels(channels, limit: 24)
         let groups = IPTVPlaylist.groups(in: channels)
         if !iptvSelectedGroup.isEmpty && iptvSelectedGroup != "__recent__" && !groups.contains(iptvSelectedGroup) {
           iptvSelectedGroup = ""
@@ -264,7 +265,7 @@ extension AppModel {
       )
     }
     rebuildFocus()
-    if focusFirstModuleItemOnLoad && !visibleItems.isEmpty && focus.row > 0 {
+    if focusFirstModuleItemOnLoad && !visibleItems.isEmpty {
       focusFirstModuleItemOnLoad = false
       focus.select(row: mediaFocusOffset, column: 0)
     }
@@ -324,15 +325,56 @@ extension AppModel {
     } else {
       detailShelf.reset()
     }
-    let candidates = iptvChannels.first(where: { $0.id == item.id })?.candidateURLs ?? [primaryURL]
-    if candidates.count <= 1 {
-      startDirectStreamPlayback(url: primaryURL, item: item, isLive: true)
+    // Pre-warm adjacent channels in the background so the next drawer switch is instant (<0.5s)
+    if let curIdx = iptvChannels.firstIndex(where: { $0.id == item.id }) {
+      let neighbors = [curIdx - 1, curIdx + 1, curIdx + 2]
+        .filter { iptvChannels.indices.contains($0) }
+        .map { iptvChannels[$0] }
+      IPTVService.prewarmChannels(neighbors, limit: 3)
+    }
+
+    let scheduleNextStandby: () -> Void = {
+      if let curIdx = siblings.firstIndex(where: { $0.id == item.id }) {
+        let nextIdx = (curIdx + 1) % siblings.count
+        if nextIdx != curIdx {
+          self.prewarmStandbyLiveChannel(siblings[nextIdx], delayMS: 250)
+        }
+      }
+    }
+
+    let alreadyPlayingLive = player != nil && isLiveBroadcastPlayback
+    if alreadyPlayingLive && hasStandbyLivePlayer(for: item.id) {
+      switchLiveStreamInPlace(url: primaryURL, item: item)
+      scheduleNextStandby()
       return
     }
+    if let cached = IPTVService.cachedPlayableURL(for: item.id) {
+      if alreadyPlayingLive {
+        switchLiveStreamInPlace(url: cached, item: item)
+      } else {
+        startDirectStreamPlayback(url: cached, item: item, isLive: true)
+      }
+      scheduleNextStandby()
+      return
+    }
+
+    let candidates = iptvChannels.first(where: { $0.id == item.id })?.candidateURLs ?? [primaryURL]
+    if candidates.count <= 1 {
+      IPTVService.storeResolvedURL(primaryURL, for: item.id)
+      if alreadyPlayingLive {
+        switchLiveStreamInPlace(url: primaryURL, item: item)
+      } else {
+        startDirectStreamPlayback(url: primaryURL, item: item, isLive: true)
+      }
+      return
+    }
+
     let requestID = UUID()
     playbackRequestID = requestID
-    loading = true
-    preparingPlayback = true
+    if !alreadyPlayingLive {
+      loading = true
+      preparingPlayback = true
+    }
     playbackResolveTask?.cancel()
     playbackResolveTask = Task {
       defer {
@@ -342,9 +384,14 @@ extension AppModel {
           playbackResolveTask = nil
         }
       }
-      let resolved = await IPTVService.resolvePlayableURL(candidates: candidates) ?? primaryURL
+      let resolved = await IPTVService.resolvePlayableURL(channelID: item.id, candidates: candidates) ?? primaryURL
       guard playbackRequestID == requestID, !Task.isCancelled else { return }
-      startDirectStreamPlayback(url: resolved, item: item, isLive: true)
+      if self.player != nil && self.isLiveBroadcastPlayback {
+        self.switchLiveStreamInPlace(url: resolved, item: item)
+      } else {
+        self.startDirectStreamPlayback(url: resolved, item: item, isLive: true)
+      }
+      scheduleNextStandby()
     }
   }
 
@@ -361,11 +408,17 @@ extension AppModel {
     loading = true
 
     let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    let effectiveQuery = cleanQuery.isEmpty ? youtubeFeed.searchQuery : cleanQuery
+    let feed = youtubeFeed
+    let effectiveQuery = cleanQuery.isEmpty ? feed.searchQuery : cleanQuery
 
     loadTask = Task {
       do {
-        let entries = try await YouTubeService.search(query: effectiveQuery, limit: 24)
+        let entries: [YouTubeVideoEntry]
+        if cleanQuery.isEmpty && feed.requiresAccount && YouTubeService.isSignedIn() {
+          entries = try await YouTubeService.fetchPersonalFeed(feed)
+        } else {
+          entries = try await YouTubeService.search(query: effectiveQuery, limit: 24)
+        }
         guard moduleGeneration == generation else { return }
         loading = false
         online = entries.map { entry in
@@ -448,12 +501,20 @@ extension AppModel {
 
     let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let chart = neteaseChart
+    let personal = neteasePersonalFeed
 
     loadTask = Task {
       do {
-        let tracks = cleanQuery.isEmpty
-          ? try await NetEaseMusicService.fetchChart(chart)
-          : try await NetEaseMusicService.search(query: cleanQuery, limit: 30)
+        let tracks: [NetEaseTrack]
+        if !cleanQuery.isEmpty {
+          tracks = try await NetEaseMusicService.search(query: cleanQuery, limit: 30)
+        } else if personal == "daily" {
+          tracks = try await NetEaseMusicService.fetchDailyRecommend()
+        } else if personal == "liked" {
+          tracks = try await NetEaseMusicService.fetchLikedSongs()
+        } else {
+          tracks = try await NetEaseMusicService.fetchChart(chart)
+        }
         guard moduleGeneration == generation else { return }
         loading = false
         neteaseTracksCache = tracks
@@ -482,7 +543,7 @@ extension AppModel {
       )
     }
     rebuildFocus()
-    if focusFirstModuleItemOnLoad && !visibleItems.isEmpty && focus.row > 0 {
+    if focusFirstModuleItemOnLoad && !visibleItems.isEmpty {
       focusFirstModuleItemOnLoad = false
       focus.select(row: mediaFocusOffset, column: 0)
     }
@@ -495,8 +556,17 @@ extension AppModel {
   }
 
   func selectNetEaseChart(_ chart: NetEaseChart) {
+    neteasePersonalFeed = ""
     neteaseChart = chart
     search = ""
+    focusFirstModuleItemOnLoad = true
+    loadNetEase()
+  }
+
+  func selectNetEasePersonalFeed(_ feed: String) {
+    neteasePersonalFeed = feed
+    search = ""
+    focusFirstModuleItemOnLoad = true
     loadNetEase()
   }
 
@@ -573,7 +643,7 @@ extension AppModel {
   func startDirectStreamPlayback(url: URL, item: MediaItem, isLive: Bool) {
     let asset = AVURLAsset(url: url, options: [
       "AVURLAssetHTTPHeaderFieldsKey": [
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
       ]
     ])
     startSelectedPlayback(
@@ -586,5 +656,10 @@ extension AppModel {
       subtitleRestart: nil,
       moduleContinuation: nil
     )
+    if isLive, let avPlayer = player {
+      avPlayer.automaticallyWaitsToMinimizeStalling = false
+      avPlayer.currentItem?.preferredForwardBufferDuration = 1.0
+    }
   }
+
 }

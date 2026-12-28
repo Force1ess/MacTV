@@ -52,6 +52,12 @@ public enum IPTVPlaylist {
       isBuiltIn: true
     ),
     IPTVSourceConfig(
+      id: "builtin.vbskycn.ipv4",
+      name: "国内极速直连（低延迟 CDN）",
+      url: "https://live.zbds.top/tv/iptv4.m3u",
+      isBuiltIn: true
+    ),
+    IPTVSourceConfig(
       id: "builtin.iptvorg.cn",
       name: "中文国际频道（iptv-org）",
       url: "https://iptv-org.github.io/iptv/countries/cn.m3u",
