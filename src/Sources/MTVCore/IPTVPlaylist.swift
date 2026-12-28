@@ -14,7 +14,7 @@ public struct IPTVSourceConfig: Codable, Equatable, Identifiable, Sendable {
   }
 }
 
-public struct IPTVChannel: Equatable, Identifiable, Sendable {
+public struct IPTVChannel: Equatable, Identifiable, Codable, Sendable {
   public let id: String
   public let title: String
   public let group: String
@@ -46,8 +46,14 @@ public struct IPTVChannel: Equatable, Identifiable, Sendable {
 public enum IPTVPlaylist {
   public static let builtInSources: [IPTVSourceConfig] = [
     IPTVSourceConfig(
+      id: "builtin.fast.merged",
+      name: "国内极速精选（多源竞速）",
+      url: "https://live.zbds.top/tv/iptv4.m3u",
+      isBuiltIn: true
+    ),
+    IPTVSourceConfig(
       id: "builtin.guovin",
-      name: "国内精选直播（央视 · 卫视 · 影视）",
+      name: "央视卫视全集（Guovin）",
       url: "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/result.m3u",
       isBuiltIn: true
     ),
@@ -195,12 +201,6 @@ public enum IPTVPlaylist {
     return cleaned.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
   }
 
-  private static func normalizedChannelKey(_ title: String) -> String {
-    title.lowercased()
-      .replacingOccurrences(of: " ", with: "")
-      .replacingOccurrences(of: "-", with: "")
-      .replacingOccurrences(of: "_", with: "")
-  }
 
   private static func splitExtInfHeader(_ meta: String) -> (attributes: String, title: String) {
     var inQuotes = false
@@ -229,5 +229,70 @@ public enum IPTVPlaylist {
       result[key] = val
     }
     return result
+  }
+
+  public static func normalizedChannelKey(_ rawTitle: String) -> String {
+    let upper = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    var key = upper
+      .replacingOccurrences(of: " ", with: "")
+      .replacingOccurrences(of: "-", with: "")
+      .replacingOccurrences(of: "_", with: "")
+      .replacingOccurrences(of: "高清", with: "")
+      .replacingOccurrences(of: "超清", with: "")
+      .replacingOccurrences(of: "4K", with: "")
+      .replacingOccurrences(of: "HD", with: "")
+      .replacingOccurrences(of: "综合", with: "")
+    if key.hasPrefix("CCTV") {
+      let suffix = key.dropFirst(4).prefix(while: { $0.isNumber || $0 == "+" })
+      if !suffix.isEmpty { key = "CCTV" + suffix }
+    }
+    return key
+  }
+
+  /// Merges channels from multiple playlists (earlier lists get URL priority, e.g. fast domestic CDNs first).
+  public static func mergePlaylists(_ lists: [[IPTVChannel]], limit: Int = 800) -> [IPTVChannel] {
+    struct Entry {
+      var title: String
+      var group: String
+      var urls: [URL]
+      var logoURL: URL?
+    }
+    var ordered: [Entry] = []
+    var keyToIdx: [String: Int] = [:]
+    var seenURLs = Set<String>()
+
+    for list in lists {
+      for ch in list {
+        let key = normalizedChannelKey(ch.title)
+        let fresh = ch.candidateURLs.filter { seenURLs.insert($0.absoluteString).inserted }
+        if let idx = keyToIdx[key] {
+          if !fresh.isEmpty {
+            ordered[idx].urls.append(contentsOf: fresh)
+          }
+          if ordered[idx].logoURL == nil, let logo = ch.logoURL {
+            ordered[idx].logoURL = logo
+          }
+          if ordered[idx].group == "默认分组" && ch.group != "默认分组" {
+            ordered[idx].group = ch.group
+          }
+        } else if !fresh.isEmpty, ordered.count < limit {
+          keyToIdx[key] = ordered.count
+          ordered.append(Entry(title: ch.title, group: ch.group, urls: fresh, logoURL: ch.logoURL))
+        }
+      }
+    }
+
+    return ordered.enumerated().map { idx, item in
+      let primary = item.urls[0]
+      let backups = Array(item.urls.dropFirst())
+      return IPTVChannel(
+        id: "iptv:\(idx):\(item.title.hashValue)",
+        title: item.title,
+        group: item.group,
+        streamURL: primary,
+        backupURLs: backups,
+        logoURL: item.logoURL
+      )
+    }
   }
 }

@@ -81,19 +81,48 @@ const plugin = {
         throw Error('夸克未返回可播放的转码信息：' + response.code);
       }
       const resolutions = /** @type {Record<string, number>} */ ({low: 360, normal: 480, high: 720, super: 1080, '2k': 1440, '4k': 2160});
-      const candidates = response.data.video_list.filter(stream => stream.accessable !== false && stream.video_info?.success !== false)
+      const qualityLabels = /** @type {Record<number, string>} */ ({9999: '原画', 2160: '4K · 2160P', 1440: '2K · 1440P', 1080: '1080P', 720: '720P', 480: '480P', 360: '360P'});
+      const quarkHostPattern = /^https:\/\/(?:[a-zA-Z0-9-]+\.)*(?:quark\.cn|quark\.com\.cn|uc\.cn)(?::443)?\//;
+      const allPlayable = response.data.video_list
+        .filter(stream => stream.accessable !== false && stream.video_info?.success !== false)
         .map(stream => ({url: stream.video_info?.url || '',
           quality: stream.video_info?.height || resolutions[stream.resolution] || 0}))
-        .filter(stream => stream.quality > 0 && stream.quality <= 1080 &&
-          /^https:\/\/(?:[a-zA-Z0-9-]+\.)*(?:quark\.cn|quark\.com\.cn|uc\.cn)(?::443)?\//.test(stream.url))
+        .filter(stream => stream.quality > 0 && quarkHostPattern.test(stream.url))
         .sort((a, b) => b.quality - a.quality);
+      const seenQ = /** @type {Record<number, boolean>} */ ({});
+      /** @type {{id: number, title: string, available: boolean, reason?: string}[]} */
+      const qualities = [{id: 9999, title: '原画', available: true}];
+      for (const stream of response.data.video_list) {
+        const q = stream.video_info?.height || resolutions[stream.resolution] || 0;
+        if (!q || seenQ[q]) continue;
+        seenQ[q] = true;
+        const ok = stream.accessable !== false && stream.video_info?.success !== false && quarkHostPattern.test(stream.video_info?.url || '');
+        qualities.push({id: q, title: qualityLabels[q] || (q + 'P'), available: ok, reason: ok ? undefined : '当前账号暂不可用'});
+      }
+      qualities.sort((a, b) => b.id - a.id);
+      const requestedQuality = input.quality && input.quality !== 'auto' ? Number(input.quality) : 0;
+      const quarkHeaders = {'Referer': 'https://pan.quark.cn/',
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15'};
+      if (requestedQuality === 9999) {
+        const downloadURL = fetchDownloadURL();
+        if (downloadURL) {
+          return {url: downloadURL, quality: 9999, qualityTitle: '原画', qualities, headers: desktopHeaders, note: '夸克网盘 · 原画'};
+        }
+      }
+      if (requestedQuality > 0 && requestedQuality !== 9999) {
+        const exact = allPlayable.find(stream => stream.quality === requestedQuality) || allPlayable.find(stream => stream.quality <= requestedQuality);
+        if (exact) {
+          return {url: exact.url, quality: exact.quality, qualityTitle: qualityLabels[exact.quality] || (exact.quality + 'P'),
+            qualities, headers: quarkHeaders, note: '夸克网盘 · ' + exact.quality + 'p'};
+        }
+      }
+      const candidates = allPlayable.filter(stream => stream.quality <= 1080);
       if (!candidates.length) throw Error('当前账号没有可用的 1080p 或较低清晰度流；未转发账号 Cookie 到媒体地址');
       const progressive = candidates.filter(stream => !/\.m3u8(?:$|\?)/i.test(stream.url));
       if (progressive.length) {
         return {url: progressive[0].url, quality: progressive[0].quality,
-          headers: {'Referer': 'https://pan.quark.cn/',
-            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15'},
-          note: '夸克网盘 · ' + progressive[0].quality + 'p'};
+          qualityTitle: qualityLabels[progressive[0].quality] || (progressive[0].quality + 'P'),
+          qualities, headers: quarkHeaders, note: '夸克网盘 · ' + progressive[0].quality + 'p'};
       }
       const container = (input.container || '').toLowerCase();
       const avNativeContainer = !container || container === 'mp4' || container === 'm4v' || container === 'mov';
@@ -101,13 +130,12 @@ const plugin = {
         let fallbackDownloadURL = null;
         try { fallbackDownloadURL = fetchDownloadURL(); } catch (_) { fallbackDownloadURL = null; }
         if (fallbackDownloadURL) {
-          return {url: fallbackDownloadURL, quality: candidates[0].quality, headers: desktopHeaders, note: '夸克网盘 · 原画'};
+          return {url: fallbackDownloadURL, quality: candidates[0].quality, qualityTitle: '原画', qualities, headers: desktopHeaders, note: '夸克网盘 · 原画'};
         }
       }
       return {url: candidates[0].url, quality: candidates[0].quality,
-        headers: {'Referer': 'https://pan.quark.cn/',
-          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15'},
-        note: '夸克网盘 · ' + candidates[0].quality + 'p'};
+        qualityTitle: qualityLabels[candidates[0].quality] || (candidates[0].quality + 'P'),
+        qualities, headers: quarkHeaders, note: '夸克网盘 · ' + candidates[0].quality + 'p'};
     }
     if (action === 'manage') {
       if (!host.sessionAvailable) throw Error('请先扫码登录夸克网盘');

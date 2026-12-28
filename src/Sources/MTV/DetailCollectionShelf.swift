@@ -182,6 +182,33 @@ struct DetailSeasonGroup: Identifiable, Equatable {
     }
   }
 
+  func configureGroups(for item: MediaItem, groups newGroups: [DetailSeasonGroup], title: String = "选集") {
+    loadGeneration = UUID()
+    loadTask?.cancel()
+    loadTask = nil
+    loading = false
+    seriesItem = nil
+    let valid = newGroups.filter { !$0.episodes.isEmpty }
+    guard !valid.isEmpty else {
+      groups = []
+      selectedGroupIndex = 0
+      focusedEpisodeIndex = 0
+      return
+    }
+    headerTitle = title
+    groups = valid
+    selectedGroupIndex = 0
+    focusedEpisodeIndex = 0
+    for (gIdx, grp) in valid.enumerated() {
+      if let eIdx = grp.episodes.firstIndex(where: { $0.id == item.id || ($0.reference != nil && $0.reference == item.reference) }) {
+        selectedGroupIndex = gIdx
+        focusedEpisodeIndex = eIdx
+        break
+      }
+    }
+    focusedRegion = .episodes
+  }
+
   func configureSiblings(for item: MediaItem, siblings: [MediaItem], title: String = "选集") {
     loadGeneration = UUID()
     loadTask?.cancel()

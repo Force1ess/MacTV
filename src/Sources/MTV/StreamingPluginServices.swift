@@ -1,5 +1,6 @@
 import AppKit
 import CFNetwork
+import CryptoKit
 import Foundation
 import MTVCore
 
@@ -259,22 +260,68 @@ enum IPTVService {
     UserDefaults.standard.set(id, forKey: selectedSourceKey)
   }
 
-  static func fetchChannels(source: IPTVSourceConfig) async throws -> [IPTVChannel] {
-    guard let url = IPTVPlaylist.isValidSourceURL(source.url) else {
-      throw MTVError.message(L("无效的 M3U 直播源地址"))
+  private static func diskCacheURL(for sourceID: String) -> URL {
+    let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/MTV", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let safe = sourceID.replacingOccurrences(of: "/", with: "_")
+    return dir.appendingPathComponent("iptv-cache-\(safe).json")
+  }
+
+  static func loadCachedChannels(sourceID: String) -> [IPTVChannel] {
+    guard !CommandLine.arguments.contains("--ui-smoke"),
+          let data = try? Data(contentsOf: diskCacheURL(for: sourceID)),
+          let decoded = try? JSONDecoder().decode([IPTVChannel].self, from: data) else {
+      return []
     }
+    return decoded
+  }
+
+  static func saveCachedChannels(_ channels: [IPTVChannel], sourceID: String) {
+    guard !CommandLine.arguments.contains("--ui-smoke"), !channels.isEmpty,
+          let data = try? JSONEncoder().encode(channels) else { return }
+    try? data.write(to: diskCacheURL(for: sourceID), options: .atomic)
+  }
+
+  private static func fetchSingleM3U(_ url: URL) async throws -> [IPTVChannel] {
     var req = URLRequest(url: url)
-    req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
-    let session = SystemProxyResolver.systemSession(timeout: 18)
+    req.setValue("okhttp/4.12.0", forHTTPHeaderField: "User-Agent")
+    let session = SystemProxyResolver.systemSession(timeout: 15)
     let (data, response) = try await session.data(for: req)
     if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
       throw MTVError.message(L("直播源请求失败（HTTP \(http.statusCode)）"))
     }
     let text = String(decoding: data, as: UTF8.self)
-    let parsed = IPTVPlaylist.parseM3U(text, limit: 800)
+    return IPTVPlaylist.parseM3U(text, limit: 800)
+  }
+
+  static func fetchChannels(source: IPTVSourceConfig) async throws -> [IPTVChannel] {
+    if source.id == "builtin.fast.merged" {
+      let domesticURL = URL(string: "https://live.zbds.top/tv/iptv4.m3u")!
+      let guovinURL = URL(string: "https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/result.m3u")!
+      async let domesticTask = try? fetchSingleM3U(domesticURL)
+      async let guovinTask = try? fetchSingleM3U(guovinURL)
+      let domestic = await domesticTask ?? []
+      let guovin = await guovinTask ?? []
+      // Put Guovin first for complete CCTV-1..17 ordering, then merge fast domestic CDN URLs at the front of each channel
+      let merged = IPTVPlaylist.mergePlaylists([domestic, guovin], limit: 800)
+      // Re-order so CCTV-1..17 appear right at the top (matching TV habits), keeping domestic CDN URLs attached!
+      let cctvs = merged.filter { $0.title.uppercased().hasPrefix("CCTV") }
+      let others = merged.filter { !$0.title.uppercased().hasPrefix("CCTV") }
+      let ordered = cctvs + others
+      guard !ordered.isEmpty else {
+        throw MTVError.message(L("直播源读取失败，请检查网络连接"))
+      }
+      saveCachedChannels(ordered, sourceID: source.id)
+      return ordered
+    }
+    guard let url = IPTVPlaylist.isValidSourceURL(source.url) else {
+      throw MTVError.message(L("无效的 M3U 直播源地址"))
+    }
+    let parsed = try await fetchSingleM3U(url)
     guard !parsed.isEmpty else {
       throw MTVError.message(L("该直播源未解析到可播放频道"))
     }
+    saveCachedChannels(parsed, sourceID: source.id)
     return parsed
   }
 
@@ -291,28 +338,25 @@ enum IPTVService {
     resolvedURLCache[channelID] = url
   }
 
-  /// Concurrently races candidate URLs (first live HTTP 200 wins in ~50-150ms instead of sequential 3s timeouts).
+  /// Concurrently races up to 12 candidate URLs WITHOUT Range header (which many domestic CDNs reject)
+  /// and caches the final post-302 redirect URL so switches never pay a second redirect roundtrip.
   static func resolvePlayableURL(channelID: String? = nil, candidates: [URL]) async -> URL? {
     guard let first = candidates.first else { return nil }
     if let channelID, let cached = cachedPlayableURL(for: channelID) {
       return cached
     }
-    if candidates.count == 1 {
-      if let channelID { storeResolvedURL(first, for: channelID) }
-      return first
-    }
     let session = SystemProxyResolver.directSession(timeout: 2.2)
+    let probeList = Array(candidates.prefix(12))
     let winner: URL? = await withTaskGroup(of: URL?.self) { group in
-      for url in candidates.prefix(6) {
+      for url in probeList {
         group.addTask {
           var req = URLRequest(url: url)
-          req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
-          req.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+          req.setValue("okhttp/4.12.0", forHTTPHeaderField: "User-Agent")
           if let (data, response) = try? await session.data(for: req),
              let http = response as? HTTPURLResponse,
              (200...299).contains(http.statusCode),
              !data.isEmpty {
-            return url
+            return http.url ?? url
           }
           return nil
         }
@@ -374,29 +418,163 @@ enum YouTubeService {
     storedCookieHeader() != nil
   }
 
-  /// Fetches personalized YouTube Home recommendations or Subscriptions using imported Chrome cookies (~1.5s!).
-  static func fetchPersonalFeed(_ feed: YouTubeChannelFeed) async throws -> [YouTubeVideoEntry] {
-    guard let cookie = storedCookieHeader() else {
-      throw MTVError.message(L("请先在左侧边栏或「设置 → 账号登录」从 Chrome 导入 YouTube 登录"))
+  private static let streamsLock = NSLock()
+  private static var resolvedStreamsCache: [String: YouTubeResolvedStreams] = [:]
+
+  static func cachedStreams(for videoID: String) -> YouTubeResolvedStreams? {
+    streamsLock.lock(); defer { streamsLock.unlock() }
+    return resolvedStreamsCache[videoID]
+  }
+
+  private static func storeStreams(_ streams: YouTubeResolvedStreams, for videoID: String) {
+    streamsLock.lock(); defer { streamsLock.unlock() }
+    resolvedStreamsCache[videoID] = streams
+  }
+
+  private static func sapisidHashHeader(cookieHeader: String) -> String? {
+    var sapisid: String?
+    for part in cookieHeader.split(separator: ";") {
+      let trimmed = part.trimmingCharacters(in: .whitespaces)
+      if let eq = trimmed.firstIndex(of: "=") {
+        let k = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
+        if k == "SAPISID" || k == "__Secure-3PAPISID" {
+          sapisid = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+          if k == "SAPISID" { break }
+        }
+      }
     }
-    let endpoint = feed == .subscriptions
-      ? "https://www.youtube.com/feed/subscriptions"
-      : "https://www.youtube.com/"
-    guard let url = URL(string: endpoint) else { throw MTVError.message(L("无效的 YouTube 地址")) }
+    guard let sapisid, !sapisid.isEmpty else { return nil }
+    let ts = Int(Date().timeIntervalSince1970)
+    let origin = "https://www.youtube.com"
+    let payload = "\(ts) \(sapisid) \(origin)"
+    let digest = Insecure.SHA1.hash(data: Data(payload.utf8)).map { String(format: "%02x", $0) }.joined()
+    return "SAPISIDHASH \(ts)_\(digest)"
+  }
+
+  /// Verifies imported Chrome YouTube cookies against YouTube's account_menu endpoint.
+  /// Throws a clear error if the Chrome session is expired/logged out instead of saving a dead session.
+  @discardableResult
+  static func verifySession(_ session: PluginSession) async throws -> String? {
+    guard let cookie = session.cookieHeader(for: URL(string: "https://www.youtube.com/")!) else {
+      throw MTVError.message(L("未读取到有效的 YouTube 登录 Cookie"))
+    }
+    let url = URL(string: "https://www.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false")!
     var req = URLRequest(url: url)
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
-    req.setValue("zh-CN,zh;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
+    req.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+    req.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
+    req.setValue("1", forHTTPHeaderField: "X-Youtube-Client-Name")
+    req.setValue("2.20261201.00.00", forHTTPHeaderField: "X-Youtube-Client-Version")
+    req.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
+    if let auth = sapisidHashHeader(cookieHeader: cookie) {
+      req.setValue(auth, forHTTPHeaderField: "Authorization")
+    }
     req.setValue(cookie, forHTTPHeaderField: "Cookie")
-    let (data, response) = try await SystemProxyResolver.systemSession(timeout: 18).data(for: req)
+    let body: [String: Any] = ["context": ["client": ["clientName": "WEB", "clientVersion": "2.20261201.00.00", "hl": "zh-CN", "gl": "HK"]]]
+    req.httpBody = try JSONSerialization.data(withJSONObject: body)
+    let (data, response) = try await SystemProxyResolver.systemSession(timeout: 15).data(for: req)
     if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-      throw MTVError.message(L("YouTube 请求失败（HTTP \(http.statusCode)）"))
+      throw MTVError.message(L("验证 YouTube 登录失败（HTTP \(http.statusCode)）"))
     }
-    let html = String(decoding: data, as: UTF8.self)
-    let entries = YouTubeCatalog.parseWebInitialDataHTML(html, limit: 36)
-    guard !entries.isEmpty else {
-      throw MTVError.message(L("未能从账号推荐流读取到视频，请尝试重新从 Chrome 导入 YouTube 登录"))
+    let text = String(decoding: data, as: UTF8.self)
+    let loggedIn = text.contains("\"key\":\"logged_in\",\"value\":\"1\"")
+      || text.contains("\"activeAccountHeaderRenderer\"")
+      || text.contains("\"channelHandle\"")
+    guard loggedIn else {
+      throw MTVError.message(L("Chrome 中的 YouTube 登录已过期，请先在 Chrome 中打开 youtube.com 登录后再导入"))
     }
-    return entries
+    return nil
+  }
+
+  private static func fetchAuthenticatedInnerTube(browseID: String, cookie: String) async -> (entries: [YouTubeVideoEntry], loggedIn: Bool) {
+    let url = URL(string: "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")!
+    var req = URLRequest(url: url)
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
+    req.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+    req.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
+    req.setValue("1", forHTTPHeaderField: "X-Youtube-Client-Name")
+    req.setValue("2.20261201.00.00", forHTTPHeaderField: "X-Youtube-Client-Version")
+    req.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
+    if let auth = sapisidHashHeader(cookieHeader: cookie) {
+      req.setValue(auth, forHTTPHeaderField: "Authorization")
+    }
+    req.setValue(cookie, forHTTPHeaderField: "Cookie")
+    let body: [String: Any] = [
+      "context": ["client": ["clientName": "WEB", "clientVersion": "2.20261201.00.00", "hl": "zh-CN", "gl": "HK"]],
+      "browseId": browseID,
+    ]
+    req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+    guard let (data, response) = try? await SystemProxyResolver.systemSession(timeout: 15).data(for: req),
+          let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+      return ([], false)
+    }
+    let txt = String(decoding: data, as: UTF8.self)
+    let loggedIn = txt.contains("\"key\":\"logged_in\",\"value\":\"1\"")
+    let entries = YouTubeCatalog.parseInnerTubeJSON(data, limit: 36)
+    return (entries, loggedIn)
+  }
+
+  /// Fetches a native YouTube feed. For `.home` (推荐), uses real personalized account recommendations when signed in,
+  /// and seamlessly falls back to public recommendations when logged out or if Chrome cookies expired.
+  static func fetchFeed(_ feed: YouTubeChannelFeed) async throws -> (entries: [YouTubeVideoEntry], sessionExpired: Bool) {
+    if feed == .home || feed == .subscriptions {
+      if let cookie = storedCookieHeader() {
+        let browseID = feed == .subscriptions ? "FEsubscriptions" : "FEwhat_to_watch"
+        let res = await fetchAuthenticatedInnerTube(browseID: browseID, cookie: cookie)
+        if !res.entries.isEmpty {
+          return (res.entries, false)
+        }
+        // Try desktop HTML with cookies as secondary check
+        let endpoint = feed == .subscriptions ? "https://www.youtube.com/feed/subscriptions" : "https://www.youtube.com/"
+        if let url = URL(string: endpoint) {
+          var req = URLRequest(url: url)
+          req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
+          req.setValue("zh-CN,zh;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
+          req.setValue(cookie, forHTTPHeaderField: "Cookie")
+          if let (data, resp) = try? await SystemProxyResolver.systemSession(timeout: 15).data(for: req),
+             let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+            let entries = YouTubeCatalog.parseWebInitialDataHTML(String(decoding: data, as: UTF8.self), limit: 36)
+            if !entries.isEmpty { return (entries, false) }
+          }
+        }
+        if feed == .subscriptions {
+          if !res.loggedIn {
+            throw MTVError.message(L("YouTube 账号登录已过期，请先在 Chrome 刷新登录 YouTube 后在侧边栏重新导入"))
+          }
+          throw MTVError.message(L("当前账号暂无订阅更新"))
+        }
+        // For `.home` (推荐), gracefully fall back to public recommendations instead of showing an error screen!
+        let fallback = try await search(query: feed.searchQuery, limit: 24)
+        return (fallback, !res.loggedIn)
+      } else if feed == .subscriptions {
+        throw MTVError.message(L("请先在左侧边栏点「账号登录」以查看订阅更新"))
+      }
+    }
+
+    if let browseID = feed.innerTubeBrowseID {
+      let url = URL(string: "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")!
+      var req = URLRequest(url: url)
+      req.httpMethod = "POST"
+      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
+      let body: [String: Any] = [
+        "context": ["client": ["clientName": "WEB", "clientVersion": "2.20261201.00.00", "hl": "zh-CN", "gl": "HK"]],
+        "browseId": browseID,
+      ]
+      req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+      if let (data, resp) = try? await SystemProxyResolver.systemSession(timeout: 12).data(for: req),
+         let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+        let entries = YouTubeCatalog.parseInnerTubeJSON(data, limit: 30)
+        if !entries.isEmpty { return (entries, false) }
+      }
+    }
+
+    let entries = try await search(query: feed.searchQuery, limit: 24)
+    return (entries, false)
   }
 
   static func search(query: String, limit: Int = 20) async throws -> [YouTubeVideoEntry] {
@@ -414,7 +592,26 @@ enum YouTubeService {
     return try YouTubeCatalog.parseSearchJSON(res.stdout)
   }
 
-  static func resolveStreamURL(videoID: String) async throws -> URL {
+  static func resolveStreams(videoID: String, preferredHeight: Int? = nil) async throws -> YouTubeResolvedStreams {
+    if let cached = cachedStreams(for: videoID) {
+      let chosenHeight: Int
+      if let pref = preferredHeight, cached.urlByHeight[pref] != nil {
+        chosenHeight = pref
+      } else if let pref = preferredHeight, let nearest = cached.urlByHeight.keys.sorted(by: >).first(where: { $0 <= pref }) {
+        chosenHeight = nearest
+      } else {
+        chosenHeight = cached.selectedHeight
+      }
+      if let url = cached.urlByHeight[chosenHeight] {
+        return YouTubeResolvedStreams(
+          selectedURL: url,
+          selectedHeight: chosenHeight,
+          selectedTitle: YouTubeCatalog.qualityLabel(forHeight: chosenHeight),
+          options: cached.options,
+          urlByHeight: cached.urlByHeight
+        )
+      }
+    }
     guard let ytdlp = discoverYTDLP() else {
       throw MTVError.message(L("未找到 yt-dlp"))
     }
@@ -442,11 +639,16 @@ enum YouTubeService {
       "https://www.youtube.com/watch?v=\(videoID)",
     ]
     let res = try await SubprocessRunner.run(executable: ytdlp, arguments: args, timeout: 30)
-    if res.exitCode == 0, let url = try? YouTubeCatalog.parsePlaybackURLJSON(res.stdout) {
-      return url
+    if res.exitCode == 0, let streams = try? YouTubeCatalog.parsePlaybackStreamsJSON(res.stdout, preferredHeight: preferredHeight) {
+      storeStreams(streams, for: videoID)
+      return streams
     }
     let detail = res.stderr.split(whereSeparator: \.isNewline).last.map(String.init) ?? L("未能解析播放地址")
     throw MTVError.message(L("YouTube 解析失败：\(detail)"))
+  }
+
+  static func resolveStreamURL(videoID: String) async throws -> URL {
+    try await resolveStreams(videoID: videoID).selectedURL
   }
 }
 

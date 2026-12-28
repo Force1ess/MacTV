@@ -392,7 +392,7 @@ extension AppModel {
     var toolItems: [ContextSidebarItem] = [
       ContextSidebarItem(
         id: "bili.search",
-        title: L("搜索视频"),
+        title: L("搜索"),
         subtitle: (bilibiliChannel == .search && !search.isEmpty) ? search : nil,
         symbol: "magnifyingglass",
         isActive: bilibiliChannel == .search && !search.isEmpty,
@@ -443,7 +443,7 @@ extension AppModel {
     toolItems.append(
       ContextSidebarItem(
         id: "bili.refresh",
-        title: L("刷新列表"),
+        title: L("刷新"),
         subtitle: nil,
         symbol: "arrow.clockwise",
         isActive: false,
@@ -503,7 +503,7 @@ extension AppModel {
     var actionItems: [ContextSidebarItem] = [
       ContextSidebarItem(
         id: "quark.refresh",
-        title: L("刷新目录"),
+        title: L("刷新"),
         subtitle: nil,
         symbol: "arrow.clockwise",
         isActive: false,
@@ -729,7 +729,7 @@ extension AppModel {
     let actionItems: [ContextSidebarItem] = [
       ContextSidebarItem(
         id: "ml.refresh",
-        title: L("刷新游戏列表"),
+        title: L("刷新"),
         subtitle: nil,
         symbol: "arrow.clockwise",
         isActive: false,
@@ -764,7 +764,7 @@ extension AppModel {
     var toolItems: [ContextSidebarItem] = [
       ContextSidebarItem(
         id: "iptv.search",
-        title: L("搜索频道"),
+        title: L("搜索"),
         subtitle: search.isEmpty ? nil : search,
         symbol: "magnifyingglass",
         isActive: !search.isEmpty,
@@ -859,7 +859,7 @@ extension AppModel {
     sourceItems.append(
       ContextSidebarItem(
         id: "iptv.refresh",
-        title: L("刷新频道列表"),
+        title: L("刷新"),
         subtitle: nil,
         symbol: "arrow.clockwise",
         isActive: false,
@@ -897,7 +897,7 @@ extension AppModel {
     var toolItems: [ContextSidebarItem] = [
       ContextSidebarItem(
         id: "yt.search",
-        title: L("搜索 YouTube"),
+        title: L("搜索"),
         subtitle: search.isEmpty ? nil : search,
         symbol: "magnifyingglass",
         isActive: !search.isEmpty,
@@ -928,7 +928,7 @@ extension AppModel {
     toolItems.append(
       ContextSidebarItem(
         id: "yt.refresh",
-        title: L("刷新列表"),
+        title: L("刷新"),
         subtitle: nil,
         symbol: "arrow.clockwise",
         isActive: false,
@@ -948,8 +948,8 @@ extension AppModel {
       let signedIn = login.savedSessions.contains(plugin.id) || YouTubeService.isSignedIn()
       let acctItem = ContextSidebarItem(
         id: "yt.account",
-        title: signedIn ? L("已登录 · Chrome") : L("从 Chrome 导入登录"),
-        subtitle: signedIn ? L("管理 YouTube 账号") : L("解锁账号推荐与订阅流"),
+        title: signedIn ? L("管理登录") : L("账号登录"),
+        subtitle: signedIn ? L("已登录 YouTube") : L("登录后同步推荐与订阅"),
         symbol: "person.crop.circle",
         isActive: signedIn,
         badge: nil
@@ -1015,7 +1015,7 @@ extension AppModel {
     var toolItems: [ContextSidebarItem] = [
       ContextSidebarItem(
         id: "ne.search",
-        title: L("搜索歌曲 / 歌手"),
+        title: L("搜索"),
         subtitle: search.isEmpty ? nil : search,
         symbol: "magnifyingglass",
         isActive: !search.isEmpty,

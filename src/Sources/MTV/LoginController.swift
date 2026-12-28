@@ -95,17 +95,7 @@ import SwiftUI
   var displayedMessage: String { LT(message) }
   func accountTitle(for plugin: PluginRecord) -> String {
     if accountErrors[plugin.id] != nil { return L("登录异常") }
-    if plugin.id == "mtv.netease" {
-      if savedSessions.contains(plugin.id) {
-        if let nick = NetEaseMusicService.savedNickname(), !nick.isEmpty { return nick }
-        return L("已登录")
-      }
-      return L("扫码登录")
-    }
-    if plugin.id == "mtv.youtube" {
-      return savedSessions.contains(plugin.id) ? L("已登录 · Chrome") : L("从 Chrome 导入")
-    }
-    return savedSessions.contains(plugin.id) ? L("管理登录") : L("扫码登录")
+    return savedSessions.contains(plugin.id) ? L("管理登录") : L("账号登录")
   }
   func refresh(_ plugin: PluginRecord) {
     let isNativeAuth = plugin.id == "mtv.youtube" || plugin.id == "mtv.netease"
@@ -458,8 +448,14 @@ import SwiftUI
         let imported = try await Task.detached { try LocalChromeQuark.read(profile, provider: plugin.id, allowInteraction: allowInteraction, operation: operation) }.value
         guard !Task.isCancelled, generation == current else { return }
         stage = "platform-verification"; chromeImportDiagnostic = ["stage": stage]
-        let verified = try await ChromePlatformSession.verify(imported)
-        if plugin.id != "mtv.youtube" { try verified.validate(for: plugin.manifest) }
+        let verified: PluginSession
+        if plugin.id == "mtv.youtube" {
+          _ = try await YouTubeService.verifySession(imported)
+          verified = imported
+        } else {
+          verified = try await ChromePlatformSession.verify(imported)
+          try verified.validate(for: plugin.manifest)
+        }
         guard !Task.isCancelled, generation == current else { return }
         try await Task.detached { try PluginSessionStore().save(verified) }.value
         guard !Task.isCancelled, generation == current else { return }

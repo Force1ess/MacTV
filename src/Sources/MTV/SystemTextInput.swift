@@ -45,11 +45,17 @@ import MTVCore
     if diagnosticsEnabled { insertRequests = min(1_000_000, insertRequests + 1) }
     guard isCurrentTarget else { return }
     super.insertText(value, replacementRange: replacementRange)
+    model?.systemHasMarkedText = hasMarkedText()
   }
   override func setMarkedText(_ value: Any, selectedRange: NSRange, replacementRange: NSRange) {
     if diagnosticsEnabled { markedRequests = min(1_000_000, markedRequests + 1) }
     guard isCurrentTarget else { noteInputRejection("inactive-target"); return }
     super.setMarkedText(value, selectedRange: selectedRange, replacementRange: replacementRange)
+    model?.systemHasMarkedText = hasMarkedText()
+  }
+  override func unmarkText() {
+    super.unmarkText()
+    model?.systemHasMarkedText = hasMarkedText()
   }
   func finishInput(commit: Bool) {
     // Only stop dictation owned by this current foreground text client. A late
@@ -67,6 +73,7 @@ import MTVCore
       }
     }
     model?.systemDictationActive = false
+    model?.systemHasMarkedText = false
     acceptingInput = false
     if window?.firstResponder === self { window?.makeFirstResponder(nil) }
   }

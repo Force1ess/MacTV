@@ -303,7 +303,7 @@ struct LibraryScanObservation: Codable {
   @Published var iptvChannels: [IPTVChannel] = []
   @Published var iptvSelectedGroup: String = ""
   @Published var iptvRecentTitles: [String] = IPTVService.loadRecentChannelTitles()
-  @Published var youtubeFeed: YouTubeChannelFeed = YouTubeService.isSignedIn() ? .home : .featured
+  @Published var youtubeFeed: YouTubeChannelFeed = .home
   @Published var neteaseChart: NetEaseChart = .hot
   @Published var neteasePersonalFeed: String = ""
   @Published var neteaseFreeOnly: Bool = false
@@ -539,6 +539,12 @@ struct LibraryScanObservation: Codable {
   @Published var bilibiliActualQualityTitle = ""
   @Published var bilibiliQualityNote = ""
   var bilibiliQualityPreference = CommandLine.arguments.contains("--ui-smoke") ? "auto" : (UserDefaults.standard.string(forKey: "mtv.bilibili.quality") ?? "auto")
+  var quarkQualityPreference = CommandLine.arguments.contains("--ui-smoke") ? "auto" : (UserDefaults.standard.string(forKey: "mtv.quark.quality") ?? "auto")
+  var youtubeQualityPreference = CommandLine.arguments.contains("--ui-smoke") ? "auto" : (UserDefaults.standard.string(forKey: "mtv.youtube.quality") ?? "auto")
+  @Published var systemHasMarkedText = false
+  private var appFolderWatchers: [DispatchSourceFileSystemObject] = []
+  private var appFolderRefreshTask: Task<Void, Never>?
+  private var appsDidBecomeActiveObserver: NSObjectProtocol?
   var pendingQualityResume: PlaybackQualityResume?
   @Published var playerControlsVisible = true {
     didSet { TVPointerFocus.setPlaybackCursorHidden(playbackPresented && !playerControlsVisible) }
@@ -1247,6 +1253,7 @@ struct LibraryScanObservation: Codable {
     // first launch without a source and isolated tests. Count the voice action.
     rebuildFocus(reset: true)
     libraryMaintenance.start(model: self)
+    startInstalledAppsWatchers()
     // Isolated owned-fixture tests do not need access to the user's real disk.
     // The full suite and ordinary launch still initialize the selected source.
     if CommandLine.arguments.contains("--ui-smoke"),
@@ -2019,15 +2026,19 @@ struct LibraryScanObservation: Codable {
       notice = L("\(plugin.title) · 开发中")
       return
     }
+    if plugin.id == "mtv.iptv", initialDetail == nil, !DocumentationPreview.isActive {
+      launchIPTVDirectPlayback()
+      return
+    }
     activePlugin = plugin
     if plugin.id == "mtv.bilibili" { bilibiliChannel = .home }
+    if plugin.id == "mtv.youtube" { youtubeFeed = .home }
     moduleLoadFailure = nil
     moduleNeedsLogin = false
     autoPromptedLoginKey = nil
     modulePath = []
     moduleHistory = []
     if moduleSessionAccess == .stored { login.refresh(plugin) }
-    if plugin.id == "mtv.youtube", YouTubeService.isSignedIn() { youtubeFeed = .home }
     section = .bilibili
     search = ""
     online = []
@@ -2755,6 +2766,35 @@ struct LibraryScanObservation: Codable {
       }.value
       installedApps = apps
       if section == .extensions { rebuildFocus() }
+    }
+  }
+  private func startInstalledAppsWatchers() {
+    guard !CommandLine.arguments.contains("--ui-smoke"), appFolderWatchers.isEmpty else { return }
+    let homeApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
+    for dirPath in ["/Applications", homeApps] {
+      let fd = open(dirPath, O_EVTONLY)
+      guard fd >= 0 else { continue }
+      let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+      source.setEventHandler { [weak self] in
+        guard let self else { return }
+        self.appFolderRefreshTask?.cancel()
+        self.appFolderRefreshTask = Task { @MainActor [weak self] in
+          try? await Task.sleep(for: .milliseconds(450))
+          guard !Task.isCancelled else { return }
+          self?.loadInstalledApps()
+        }
+      }
+      source.setCancelHandler { close(fd) }
+      source.resume()
+      appFolderWatchers.append(source)
+    }
+    appsDidBecomeActiveObserver = NotificationCenter.default.addObserver(
+      forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        guard let self, self.section == .extensions else { return }
+        self.loadInstalledApps()
+      }
     }
   }
   func setDocumentationInstalledApps(_ apps: [InstalledMacApp]) {
@@ -4437,7 +4477,7 @@ struct LibraryScanObservation: Codable {
     }
     mediaSessionConsent = nil
     guard !foregroundLoading else { return }
-    if item.source != "mtv.bilibili" || pendingQualityResume?.itemID != item.id { pendingQualityResume = nil }
+    if !Self.qualitySupportedSources.contains(item.source) || pendingQualityResume?.itemID != item.id { pendingQualityResume = nil }
     smokePlaybackResolution = [:]
     smokePlaybackFailureDetails = []
     smokeTimeoutGeneration = nil
@@ -4472,6 +4512,7 @@ struct LibraryScanObservation: Codable {
             }
           }
           if plugin.id == "mtv.bilibili" { resolveInput["quality"] = bilibiliQualityPreference }
+          if plugin.id == "mtv.quark" { resolveInput["quality"] = quarkQualityPreference }
           if CommandLine.arguments.contains("--ui-smoke"), let option = CommandLine.arguments.firstIndex(of: "--test-resolve-transport"),
             option + 1 < CommandLine.arguments.count {
             let value = CommandLine.arguments[option + 1]
@@ -4483,7 +4524,7 @@ struct LibraryScanObservation: Codable {
           guard playbackRequestID == requestID, activePlugin?.id == plugin.id, section == .bilibili
           else { return }
           let stream = try JSONDecoder().decode(PlaybackDescriptor.self, from: data)
-          if plugin.id == "mtv.bilibili" { receiveBilibiliQuality(stream) }
+          if plugin.id == "mtv.bilibili" || plugin.id == "mtv.quark" { receiveBilibiliQuality(stream) }
           markPlaybackBenchmark("resolveComplete")
           let continuation: ModulePlaybackContinuation?
           var resolvedItem = item
@@ -4758,7 +4799,7 @@ struct LibraryScanObservation: Codable {
           detailShelf.currentEpisodes.indices.contains(detailShelf.focusedEpisodeIndex) else { return }
     let focused = detailShelf.currentEpisodes[detailShelf.focusedEpisodeIndex]
     if focused.source == "mtv.iptv", focused.id != currentMediaID {
-      prewarmStandbyLiveChannel(focused, delayMS: 110)
+      prewarmStandbyLiveChannel(focused, delayMS: 60)
     }
   }
 
@@ -4927,7 +4968,7 @@ struct LibraryScanObservation: Codable {
     playbackState = "正在读取媒体…"
     currentMediaID = item.id
     lastSavedSecond = 0
-    let qualityResume = item.source == "mtv.bilibili" && pendingQualityResume?.itemID == item.id ? pendingQualityResume : nil
+    let qualityResume = Self.qualitySupportedSources.contains(item.source) && pendingQualityResume?.itemID == item.id ? pendingQualityResume : nil
     pendingQualityResume = nil
     let savedPosition = qualityResume?.position ?? (fromBeginning ? 0 : (resumeStore.record(for: item.id, source: item.source)?.resumablePosition ?? 0))
     protectsUnverifiedResume = savedPosition > 0

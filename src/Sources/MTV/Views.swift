@@ -1855,10 +1855,10 @@ struct KeyboardScreen: View {
         } else {
           secretTextDisplay(textFocused: textFocused)
         }
-        if !model.keyboardSecret && model.inputText.isEmpty && model.composing.isEmpty {
-          Text(model.systemDictationActive ? L("正在听写（请用遥控器语音键说话）…") : L("请输入，或直接用手机输入"))
+        if !model.keyboardSecret && model.inputText.isEmpty && model.composing.isEmpty && !model.systemHasMarkedText {
+          Text(L("搜索或输入内容"))
             .font(.system(size: 18))
-            .foregroundStyle(model.systemDictationActive ? Color.cyan : Color.secondary)
+            .foregroundStyle(Color.secondary)
             .allowsHitTesting(false)
         }
       }

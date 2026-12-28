@@ -312,20 +312,141 @@ extension AppModel {
     showToast(L("已移除自定义直播源"))
   }
 
+  private func iptvMediaItem(from ch: IPTVChannel) -> MediaItem {
+    MediaItem(
+      id: ch.id,
+      title: ch.title,
+      subtitle: "\(ch.group) · 直播",
+      overview: ch.backupURLs.isEmpty ? "" : L("多线路自动优选"),
+      poster: ch.logoURL?.absoluteString,
+      url: ch.streamURL.absoluteString,
+      source: "mtv.iptv",
+      reference: ch.streamURL.absoluteString,
+      kind: .video
+    )
+  }
+
+  private func configureIPTVDrawerShelf(for current: MediaItem) {
+    let allItems = iptvChannels.prefix(240).map { iptvMediaItem(from: $0) }
+    guard allItems.count > 1 else {
+      detailShelf.reset()
+      return
+    }
+    var shelfGroups: [DetailSeasonGroup] = [
+      DetailSeasonGroup(id: "iptv.all", title: L("全部"), episodes: allItems)
+    ]
+    if !iptvRecentTitles.isEmpty {
+      let recents: [MediaItem] = iptvRecentTitles.compactMap { t in
+        iptvChannels.first(where: { $0.title.caseInsensitiveCompare(t) == .orderedSame }).map { iptvMediaItem(from: $0) }
+      }
+      if !recents.isEmpty {
+        shelfGroups.append(DetailSeasonGroup(id: "iptv.recent", title: L("最近"), episodes: recents))
+      }
+    }
+    for grp in IPTVPlaylist.groups(in: iptvChannels).prefix(8) {
+      let grpItems = iptvChannels.filter { $0.group == grp }.prefix(120).map { iptvMediaItem(from: $0) }
+      if !grpItems.isEmpty {
+        shelfGroups.append(DetailSeasonGroup(id: "iptv.grp.\(grp)", title: grp, episodes: grpItems))
+      }
+    }
+    detailShelf.configureGroups(for: current, groups: shelfGroups, title: L("电视直播"))
+  }
+
+  private func preferredInitialIPTVChannel(from channels: [IPTVChannel]) -> IPTVChannel? {
+    // 1. Last watched channel
+    if let lastTitle = iptvRecentTitles.first {
+      let lastKey = IPTVPlaylist.normalizedChannelKey(lastTitle)
+      if let exact = channels.first(where: { $0.title.caseInsensitiveCompare(lastTitle) == .orderedSame }) {
+        return exact
+      }
+      if let norm = channels.first(where: { IPTVPlaylist.normalizedChannelKey($0.title) == lastKey }) {
+        return norm
+      }
+    }
+    // 2. Default CCTV-1 on first launch
+    if let cctv1 = channels.first(where: { IPTVPlaylist.normalizedChannelKey($0.title) == "CCTV1" }) {
+      return cctv1
+    }
+    return channels.first
+  }
+
+  /// Opens Live TV directly into fullscreen playback of the last-watched channel (or CCTV-1 on first launch)
+  /// without showing an intermediate grid menu page.
+  func launchIPTVDirectPlayback() {
+    iptvSources = IPTVService.allSources()
+    if !iptvSources.contains(where: { $0.id == iptvSelectedSourceID }), let first = iptvSources.first {
+      iptvSelectedSourceID = first.id
+    }
+    guard let source = iptvSources.first(where: { $0.id == iptvSelectedSourceID }) else { return }
+
+    // Instant 0ms start from memory or disk cache
+    if iptvChannels.isEmpty || iptvLoadedSourceID != source.id {
+      let cached = IPTVService.loadCachedChannels(sourceID: source.id)
+      if !cached.isEmpty {
+        iptvChannels = cached
+        iptvLoadedSourceID = source.id
+      }
+    }
+
+    if let initial = preferredInitialIPTVChannel(from: iptvChannels) {
+      IPTVService.prewarmChannels(iptvChannels, limit: 24)
+      playIPTVChannel(iptvMediaItem(from: initial))
+      // Refresh channel list silently in background for future switches
+      Task {
+        if let fresh = try? await IPTVService.fetchChannels(source: source), !fresh.isEmpty {
+          self.iptvChannels = fresh
+          self.iptvLoadedSourceID = source.id
+          IPTVService.prewarmChannels(fresh, limit: 24)
+          if self.isLiveBroadcastPlayback, let current = self.playingItem {
+            self.configureIPTVDrawerShelf(for: current)
+          }
+        }
+      }
+      return
+    }
+
+    // Cold first launch (no disk cache yet): fetch M3U and start playing immediately
+    loading = true
+    preparingPlayback = true
+    let requestID = UUID()
+    playbackRequestID = requestID
+    playbackResolveTask?.cancel()
+    playbackResolveTask = Task {
+      defer {
+        if playbackRequestID == requestID {
+          loading = false
+          preparingPlayback = false
+          playbackResolveTask = nil
+        }
+      }
+      do {
+        let channels = try await IPTVService.fetchChannels(source: source)
+        guard playbackRequestID == requestID, !Task.isCancelled else { return }
+        self.iptvChannels = channels
+        self.iptvLoadedSourceID = source.id
+        IPTVService.prewarmChannels(channels, limit: 24)
+        if let initial = self.preferredInitialIPTVChannel(from: channels) {
+          self.playIPTVChannel(self.iptvMediaItem(from: initial))
+        } else {
+          self.showToast(L("未找到可播放的直播频道"))
+        }
+      } catch {
+        guard playbackRequestID == requestID, !Task.isCancelled else { return }
+        self.notice = error.localizedDescription
+      }
+    }
+  }
+
   func playIPTVChannel(_ item: MediaItem) {
     guard let raw = item.url ?? item.reference, let primaryURL = IPTVPlaylist.isValidSourceURL(raw) else {
       showToast(L("无效的直播流地址"))
       return
     }
     iptvRecentTitles = IPTVService.recordRecentChannel(title: item.title)
-    let siblings = online.filter { $0.source == "mtv.iptv" }
-    if siblings.count > 1 {
-      let title = iptvSelectedGroup.isEmpty ? L("电视直播") : (iptvSelectedGroup == "__recent__" ? L("最近观看") : iptvSelectedGroup)
-      detailShelf.configureSiblings(for: item, siblings: siblings, title: title)
-    } else {
-      detailShelf.reset()
-    }
-    // Pre-warm adjacent channels in the background so the next drawer switch is instant (<0.5s)
+    configureIPTVDrawerShelf(for: item)
+    let siblings = detailShelf.currentEpisodes.isEmpty ? iptvChannels.prefix(240).map { iptvMediaItem(from: $0) } : detailShelf.currentEpisodes
+
+    // Pre-warm adjacent channels in the background so the next drawer switch is fast
     if let curIdx = iptvChannels.firstIndex(where: { $0.id == item.id }) {
       let neighbors = [curIdx - 1, curIdx + 1, curIdx + 2]
         .filter { iptvChannels.indices.contains($0) }
@@ -334,10 +455,10 @@ extension AppModel {
     }
 
     let scheduleNextStandby: () -> Void = {
-      if let curIdx = siblings.firstIndex(where: { $0.id == item.id }) {
+      if let curIdx = siblings.firstIndex(where: { $0.id == item.id }), siblings.count > 1 {
         let nextIdx = (curIdx + 1) % siblings.count
         if nextIdx != curIdx {
-          self.prewarmStandbyLiveChannel(siblings[nextIdx], delayMS: 250)
+          self.prewarmStandbyLiveChannel(siblings[nextIdx], delayMS: 180)
         }
       }
     }
@@ -406,18 +527,21 @@ extension AppModel {
     moduleNextPage = nil
     online = []
     loading = true
+    focusFirstModuleItemOnLoad = true
 
     let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let feed = youtubeFeed
-    let effectiveQuery = cleanQuery.isEmpty ? feed.searchQuery : cleanQuery
 
     loadTask = Task {
       do {
         let entries: [YouTubeVideoEntry]
-        if cleanQuery.isEmpty && feed.requiresAccount && YouTubeService.isSignedIn() {
-          entries = try await YouTubeService.fetchPersonalFeed(feed)
+        var expiredNotice = false
+        if cleanQuery.isEmpty {
+          let res = try await YouTubeService.fetchFeed(feed)
+          entries = res.entries
+          expiredNotice = res.sessionExpired
         } else {
-          entries = try await YouTubeService.search(query: effectiveQuery, limit: 24)
+          entries = try await YouTubeService.search(query: cleanQuery, limit: 24)
         }
         guard moduleGeneration == generation else { return }
         loading = false
@@ -434,8 +558,12 @@ extension AppModel {
           )
         }
         rebuildFocus()
-        if !visibleItems.isEmpty && focus.row < mediaFocusOffset {
+        if !visibleItems.isEmpty {
+          focusFirstModuleItemOnLoad = false
           focus.select(row: mediaFocusOffset, column: 0)
+        }
+        if expiredNotice {
+          showToast(L("Chrome 中的 YouTube 登录已过期，已先展示公开推荐；在 Chrome 刷新登录后可重新导入"))
         }
       } catch {
         guard moduleGeneration == generation else { return }
@@ -449,6 +577,7 @@ extension AppModel {
   func selectYouTubeFeed(_ feed: YouTubeChannelFeed) {
     youtubeFeed = feed
     search = ""
+    focusFirstModuleItemOnLoad = true
     loadYouTube()
   }
 
@@ -463,6 +592,7 @@ extension AppModel {
     } else {
       detailShelf.reset()
     }
+    let prefHeight = Int(youtubeQualityPreference)
     let requestID = UUID()
     playbackRequestID = requestID
     loading = true
@@ -477,14 +607,43 @@ extension AppModel {
         }
       }
       do {
-        let streamURL = try await YouTubeService.resolveStreamURL(videoID: videoID)
+        let streams = try await YouTubeService.resolveStreams(videoID: videoID, preferredHeight: prefHeight)
         guard playbackRequestID == requestID, !Task.isCancelled else { return }
-        startDirectStreamPlayback(url: streamURL, item: item, isLive: fromBeginning)
+        receiveYouTubeQuality(streams)
+        startDirectStreamPlayback(url: streams.selectedURL, item: item, isLive: false)
       } catch {
         guard playbackRequestID == requestID, !Task.isCancelled else { return }
         notice = error.localizedDescription
       }
     }
+  }
+
+  func switchYouTubeQuality(to preference: String, item: MediaItem) {
+    guard let videoID = item.reference, YouTubeCatalog.isValidVideoID(videoID) else { return }
+    let prefHeight = preference == "auto" ? nil : Int(preference)
+    if let cached = YouTubeService.cachedStreams(for: videoID) {
+      let chosenHeight: Int
+      if let prefHeight, cached.urlByHeight[prefHeight] != nil {
+        chosenHeight = prefHeight
+      } else if let prefHeight, let nearest = cached.urlByHeight.keys.sorted(by: >).first(where: { $0 <= prefHeight }) {
+        chosenHeight = nearest
+      } else {
+        chosenHeight = cached.options.first?.id ?? cached.selectedHeight
+      }
+      if let url = cached.urlByHeight[chosenHeight] {
+        let updated = YouTubeResolvedStreams(
+          selectedURL: url,
+          selectedHeight: chosenHeight,
+          selectedTitle: YouTubeCatalog.qualityLabel(forHeight: chosenHeight),
+          options: cached.options,
+          urlByHeight: cached.urlByHeight
+        )
+        receiveYouTubeQuality(updated)
+        startDirectStreamPlayback(url: url, item: item, isLive: false)
+        return
+      }
+    }
+    playYouTubeVideo(item, fromBeginning: false)
   }
 
   // MARK: - NetEase Cloud Music
