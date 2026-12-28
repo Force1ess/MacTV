@@ -164,6 +164,7 @@ let launchLog = Logger(subsystem: "local.mtv.preview", category: "launch")
     for observer in windowFocusObservers { NotificationCenter.default.removeObserver(observer) }
     windowFocusObservers.removeAll()
     TVPointerFocus.setPlaybackCursorHidden(false)
+    model.deepSeekHarness.shutdownSync()
     control?.stop(); control = nil
     Task {
       _ = model.prepareForTermination()

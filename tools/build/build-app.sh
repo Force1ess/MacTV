@@ -51,6 +51,9 @@ if [[ "$provider_artwork" == 1 ]]; then
   echo 'Local provider artwork included; review its rights before redistributing this app.' >&2
 fi
 ditto "$PWD/resources/attribution" "$app/Contents/Resources/Attribution"
+if [[ -d "$PWD/resources/deepseek-harness" ]]; then
+  ditto "$PWD/resources/deepseek-harness" "$app/Contents/Resources/DeepSeekHarness"
+fi
 codesign --force --sign "$signing_identity" "$app/Contents/MacOS/MTVChromeBridge"
 helper="$app/Contents/Helpers/MTVPluginHost.app"
 mkdir -p "$helper/Contents/MacOS"

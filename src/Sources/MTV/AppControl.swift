@@ -676,6 +676,35 @@ import MTVCore
         model.playbackPresented, target >= 0, target < model.duration,
         model.seekFromTimeline(target) else { return failure("seek-not-available") }
       accepted = true
+    case "assistant.status":
+      result = [
+        "runtimeState": model.deepSeekHarness.runtimeState,
+        "runtimeServerInfo": model.deepSeekHarness.runtimeServerInfo,
+        "isRuntimeInstalled": model.deepSeekHarness.isRuntimeInstalled,
+        "hasAPIKey": model.deepSeekHarness.hasAPIKey,
+        "bridgePort": Int(model.deepSeekHarness.bridgePort),
+        "overlayPresented": model.deepSeekHarness.isOverlayPresented,
+        "settingsPresented": model.deepSeekHarness.isSettingsPresented,
+        "provider": model.deepSeekHarness.config.provider.rawValue,
+        "model": model.deepSeekHarness.config.effectiveModel,
+        "statusMessage": model.deepSeekHarness.statusMessage,
+      ]
+      accepted = true
+    case "assistant.open":
+      model.deepSeekHarness.openOverlay(); accepted = true
+    case "assistant.close":
+      model.deepSeekHarness.closeOverlay(); model.deepSeekHarness.closeSettings(); accepted = true
+    case "assistant.settings":
+      model.deepSeekHarness.openSettings(); accepted = true
+    case "assistant.tool":
+      guard let action = args["action"], !action.isEmpty else { return failure("missing-action") }
+      var toolArgs: [String: Any] = [:]
+      if let rawArgs = args["argumentsJSON"], let data = rawArgs.data(using: .utf8),
+         let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+        toolArgs = parsed
+      }
+      result = await model.deepSeekHarness.executeBridgeToolDirectly(action: action, arguments: toolArgs)
+      accepted = true
     default: return failure("unknown-command")
     }
     if accepted {

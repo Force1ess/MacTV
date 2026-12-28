@@ -166,7 +166,7 @@ import SwiftUI
           Task { @MainActor [weak self] in
             let response: Data
             if let self {
-              response = self.route(request)
+              response = await self.route(request)
             } else {
               response = PhoneCompanionHTTP.json(["error": "unavailable"], status: 503, reason: "Service Unavailable")
             }
@@ -184,7 +184,7 @@ import SwiftUI
     receiveMore()
   }
 
-  private func route(_ req: PhoneCompanionHTTPRequest) -> Data {
+  private func route(_ req: PhoneCompanionHTTPRequest) async -> Data {
     switch (req.method, req.path) {
     case ("GET", "/"), ("GET", "/index.html"), ("HEAD", "/"):
       return PhoneCompanionHTTP.response(
@@ -254,6 +254,20 @@ import SwiftUI
         return PhoneCompanionHTTP.json(["ok": true])
       }
       return PhoneCompanionHTTP.json(["ok": false, "error": "未知控制指令"], status: 400, reason: "Bad Request")
+    case ("POST", "/api/assistant"):
+      guard authStore.isAuthorized(token: req.bearerToken) else {
+        return PhoneCompanionHTTP.json(["ok": false, "error": "未配对"], status: 401, reason: "Unauthorized")
+      }
+      guard let json = try? JSONSerialization.jsonObject(with: req.body) as? [String: Any],
+            let prompt = (json["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !prompt.isEmpty else {
+        return PhoneCompanionHTTP.json(["ok": false, "error": "缺少指令内容"], status: 400, reason: "Bad Request")
+      }
+      guard let model else {
+        return PhoneCompanionHTTP.json(["ok": false, "error": "MacTV 不可用"], status: 503, reason: "Service Unavailable")
+      }
+      let result = await model.deepSeekHarness.runPrompt(prompt)
+      return PhoneCompanionHTTP.json(["ok": result.ok, "reply": result.reply, "tools": result.tools])
     default:
       return PhoneCompanionHTTP.json(["error": "not found"], status: 404, reason: "Not Found")
     }
@@ -367,6 +381,15 @@ import SwiftUI
 
         <div id="mainApp" style="display:none">
           <div id="kbBanner" class="banner"></div>
+
+          <div class="card">
+            <label>DeepSeek AI 控制助手</label>
+            <div class="row">
+              <input id="aiInput" type="text" placeholder="说一句控制 MacTV（如：下一集 / 切到哔哩哔哩）" enterkeyhint="send"/>
+              <button class="primary" id="aiSendBtn" onclick="sendAI()">执行</button>
+            </div>
+            <div id="aiReply" class="hint" style="display:none;color:var(--text);margin-top:10px;line-height:1.5"></div>
+          </div>
 
           <div class="card">
             <label id="inputLabel">手机输入 / B 站链接直投电视</label>
@@ -528,6 +551,32 @@ import SwiftUI
         document.getElementById('textInput').addEventListener('keydown', e => {
           if (e.key === 'Enter') { e.preventDefault(); sendInput(); }
         });
+
+        async function sendAI() {
+          const inp = document.getElementById('aiInput');
+          const btn = document.getElementById('aiSendBtn');
+          const box = document.getElementById('aiReply');
+          const prompt = (inp.value || '').trim();
+          if (!prompt) return;
+          btn.disabled = true; btn.textContent = '执行中…';
+          box.style.display = 'block'; box.textContent = 'DeepSeek Harness 正在执行…';
+          try {
+            const res = await fetch('/api/assistant', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+              body: JSON.stringify({ prompt })
+            });
+            const data = await res.json();
+            const tools = Array.isArray(data.tools) && data.tools.length ? ('[' + data.tools.join(' · ') + '] ') : '';
+            box.textContent = tools + (data.reply || data.error || '已完成');
+            if (data.ok) inp.value = '';
+          } catch (e) {
+            box.textContent = '请求失败，请检查局域网连接';
+          } finally {
+            btn.disabled = false; btn.textContent = '执行';
+          }
+        }
+        document.getElementById('aiInput')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendAI(); });
 
         (async function init() {
           const params = new URLSearchParams(location.search);

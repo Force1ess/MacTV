@@ -596,6 +596,8 @@ struct RootView: View {
         if model.phoneCompanion.isPanelPresented { PhoneCompanionPanel(model: model, service: model.phoneCompanion) }
         if model.bluetooth.isPresented { BluetoothPanel(controller: model.bluetooth) }
         if model.wifi.isPresented { WiFiPanel(controller: model.wifi) }
+        if model.deepSeekHarness.isOverlayPresented && !model.keyboardVisible { DeepSeekAssistantOverlay(model: model, harness: model.deepSeekHarness) }
+        if model.deepSeekHarness.isSettingsPresented && !model.keyboardVisible { DeepSeekAssistantSettingsPanel(model: model, harness: model.deepSeekHarness) }
         if model.keyboardVisible { KeyboardScreen(model: model) }
         if model.accountSettingsVisible && !model.login.isPresented { TVAccounts(model: model) }
         if model.login.isPresented { LoginPanel(controller: model.login) }
@@ -638,7 +640,7 @@ struct RootView: View {
     HStack(spacing: 0) {
       HStack(spacing: 8) {
         Text(AppBrand.name).font(.system(size: 30, weight: .bold, design: .rounded)).tracking(-1.5)
-      }.frame(width: 100, alignment: .leading)
+      }.frame(width: 150, alignment: .leading)
       Spacer()
       HStack(spacing: 3) {
         ForEach(Array(model.visibleNavigationTabs.enumerated()), id: \.offset) { index, section in
@@ -660,9 +662,19 @@ struct RootView: View {
         
         .shadow(color: .black.opacity(0.2), radius: 20, y: 8)
       Spacer()
-      Text(Date(), style: .time).font(.system(size: 19, weight: .medium)).monospacedDigit().foregroundStyle(
-        .secondary
-      ).frame(width: 100, alignment: .trailing)
+      HStack(spacing: 14) {
+        Button {
+          model.deepSeekHarness.openOverlay()
+        } label: {
+          Image(systemName: "sparkles")
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(model.deepSeekHarness.runtimeState == "running" ? Color.cyan : Color.primary.opacity(0.75))
+            .frame(width: 36, height: 36)
+            .background(.primary.opacity(0.10), in: Circle())
+        }
+        .buttonStyle(.plain).focusable(false)
+        Text(Date(), style: .time).font(.system(size: 19, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
+      }.frame(width: 150, alignment: .trailing)
     }.id("row-0")
   }
   var hero: some View {

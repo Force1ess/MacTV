@@ -23,7 +23,7 @@ enum InputAction {
 }
 
 enum TextEntryTarget: Hashable {
-  case search, overviewSearch, smbAddress, smbUsername, smbPassword, metadataQuery, metadataToken, localPath, pluginPath, pluginSourceURL, pluginSourceReference, moduleReference, wifiPassword, moonlightHost, iptvSourceURL
+  case search, overviewSearch, smbAddress, smbUsername, smbPassword, metadataQuery, metadataToken, localPath, pluginPath, pluginSourceURL, pluginSourceReference, moduleReference, wifiPassword, moonlightHost, iptvSourceURL, assistantPrompt, assistantAPIKey, assistantModel, assistantBaseURL
 }
 
 struct LibraryScanObservation: Codable {
@@ -233,6 +233,8 @@ struct LibraryScanObservation: Codable {
   let bluetooth = BluetoothController()
   let wifi = WiFiController()
   let detailShelf = DetailCollectionShelf()
+  let deepSeekHarness = DeepSeekHarnessController()
+  private var deepSeekHarnessSubscription: AnyCancellable?
   private var bluetoothSubscription: AnyCancellable?
   private var wifiSubscription: AnyCancellable?
   private var detailShelfSubscription: AnyCancellable?
@@ -406,12 +408,12 @@ struct LibraryScanObservation: Codable {
     get { textEntryTarget == .search ? search : keyboardDraft }
     set { if textEntryTarget == .search { search = newValue } else { keyboardDraft = newValue } }
   }
-  var keyboardSecret: Bool { textEntryTarget == .smbPassword || textEntryTarget == .metadataToken || textEntryTarget == .wifiPassword }
+  var keyboardSecret: Bool { textEntryTarget == .smbPassword || textEntryTarget == .metadataToken || textEntryTarget == .wifiPassword || textEntryTarget == .assistantAPIKey }
   var keyboardNeedsPunctuationRow: Bool {
     switch textEntryTarget {
-    case .smbAddress, .smbUsername, .smbPassword, .metadataToken, .localPath, .pluginPath, .pluginSourceURL, .pluginSourceReference, .moduleReference, .wifiPassword, .moonlightHost, .iptvSourceURL:
+    case .smbAddress, .smbUsername, .smbPassword, .metadataToken, .localPath, .pluginPath, .pluginSourceURL, .pluginSourceReference, .moduleReference, .wifiPassword, .moonlightHost, .iptvSourceURL, .assistantAPIKey, .assistantModel, .assistantBaseURL:
       return true
-    case .search, .overviewSearch, .metadataQuery:
+    case .search, .overviewSearch, .metadataQuery, .assistantPrompt:
       return false
     }
   }
@@ -466,6 +468,10 @@ struct LibraryScanObservation: Codable {
     case .wifiPassword: return pendingWiFiSSID.map { L("Wi-Fi 密码 · \($0)") } ?? L("Wi-Fi 密码")
     case .moonlightHost: return L("Moonlight 串流主机 IP")
     case .iptvSourceURL: return L("IPTV M3U 直播源地址")
+    case .assistantPrompt: return L("DeepSeek Harness 指令")
+    case .assistantAPIKey: return L("DeepSeek API Key")
+    case .assistantModel: return L("模型名称")
+    case .assistantBaseURL: return L("接口地址（留空使用默认）")
     }
   }
   @Published var keyboardFocus = FocusGrid(rows: KeyboardLayout.rows.map(\.count))
@@ -1149,6 +1155,8 @@ struct LibraryScanObservation: Codable {
     bluetoothSubscription = bluetooth.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     wifiSubscription = wifi.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     detailShelfSubscription = detailShelf.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    deepSeekHarnessSubscription = deepSeekHarness.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    deepSeekHarness.attach(model: self)
     wifi.onRequestPassword = { [weak self] ssid in self?.showWiFiPasswordEntry(ssid: ssid) }
 
     watchlist.onUpdate = { [weak self] previous in self?.watchlistDidUpdate(previous) }
@@ -1217,8 +1225,15 @@ struct LibraryScanObservation: Codable {
       }
       guard event.type == .keyDown else { return event }
       guard NSApp.isActive, event.window?.identifier?.rawValue == "MTVMainWindow",
-        event.window?.attachedSheet == nil, !event.modifierFlags.contains(.command)
+        event.window?.attachedSheet == nil
       else { return event }
+      if event.modifierFlags.contains(.command) {
+        if event.charactersIgnoringModifiers?.lowercased() == "k" {
+          self?.deepSeekHarness.openOverlay()
+          return nil
+        }
+        return event
+      }
       let action: InputAction?
       if let navigation = TVKeyBindings.navigationAction(keyCode: event.keyCode, keyboardVisible: self?.keyboardVisible == true) {
         action = navigation
@@ -1232,6 +1247,9 @@ struct LibraryScanObservation: Codable {
         {
           if self?.keyboardVisible == true {
             action = .text(text)
+          } else if text == "a", self?.deepSeekHarness.isOverlayPresented != true, self?.deepSeekHarness.isSettingsPresented != true {
+            self?.deepSeekHarness.openOverlay()
+            return nil
           } else if text == "c" {
             action = .menu
           } else if text == " " {
@@ -3286,6 +3304,25 @@ struct LibraryScanObservation: Codable {
         addMoonlightHost(keyboardDraft)
       case .iptvSourceURL:
         addCustomIPTVSource(keyboardDraft)
+      case .assistantPrompt:
+        let cmd = keyboardDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cmd.isEmpty {
+          deepSeekHarness.isOverlayPresented = true
+          deepSeekHarness.submitCommand(cmd)
+        }
+      case .assistantAPIKey:
+        deepSeekHarness.saveAPIKey(keyboardDraft)
+        showToast(deepSeekHarness.hasAPIKey ? L("已安全保存 API Key") : L("已清除 API Key"))
+      case .assistantModel:
+        var next = deepSeekHarness.config
+        next.model = keyboardDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        deepSeekHarness.saveConfig(next)
+        showToast(L("已更新模型：\(next.effectiveModel)"))
+      case .assistantBaseURL:
+        var next = deepSeekHarness.config
+        next.baseURL = keyboardDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        deepSeekHarness.saveConfig(next)
+        showToast(next.baseURL.isEmpty ? L("已恢复默认接口地址") : L("已更新接口地址"))
       case .search:
         if section == .bilibili, moduleSupportsSearch {
           if hasBilibiliTabs {
@@ -3670,6 +3707,82 @@ struct LibraryScanObservation: Codable {
       case .left, .up: login.move(-1)
       case .right, .down: login.move(1)
       case .select: login.activate(allowChromeImport: chromeImportAllowed, allowInteraction: interactiveLoginAllowed)
+      default: break
+      }
+      return
+    }
+    if deepSeekHarness.isSettingsPresented && !keyboardVisible {
+      switch action {
+      case .back, .home, .menu:
+        deepSeekHarness.closeSettings()
+      case .up, .left:
+        deepSeekHarness.settingsSelection = max(0, deepSeekHarness.settingsSelection - 1)
+      case .down, .right:
+        deepSeekHarness.settingsSelection = min(5, deepSeekHarness.settingsSelection + 1)
+      case .select:
+        switch deepSeekHarness.settingsSelection {
+        case 0:
+          var next = deepSeekHarness.config
+          next.provider = next.provider == .deepseekOfficial ? .openaiCompatible : .deepseekOfficial
+          next.model = next.provider.defaultModel
+          next.baseURL = ""
+          deepSeekHarness.saveConfig(next)
+        case 1: presentAssistantModelInput()
+        case 2: presentAssistantAPIKeyInput()
+        case 3: presentAssistantBaseURLInput()
+        case 4:
+          deepSeekHarness.resetSession()
+          showToast(L("已重置助手对话"))
+        case 5:
+          Task { await deepSeekHarness.restartRuntime() }
+          showToast(L("正在重启 DeepSeek Harness…"))
+        default: break
+        }
+      default: break
+      }
+      return
+    }
+    if deepSeekHarness.isOverlayPresented && !keyboardVisible {
+      let maxChip = max(0, deepSeekHarness.quickCommands.count - 1)
+      switch action {
+      case .back, .home, .menu:
+        deepSeekHarness.closeOverlay()
+      case .up:
+        if deepSeekHarness.overlayQuickSelection >= 0 {
+          deepSeekHarness.overlayQuickSelection = -1
+        } else {
+          deepSeekHarness.overlayQuickSelection = -2
+        }
+      case .down:
+        if deepSeekHarness.overlayQuickSelection == -2 {
+          deepSeekHarness.overlayQuickSelection = -1
+        } else if deepSeekHarness.overlayQuickSelection == -1 {
+          deepSeekHarness.overlayQuickSelection = 0
+        }
+      case .left:
+        if deepSeekHarness.overlayQuickSelection > 0 {
+          deepSeekHarness.overlayQuickSelection -= 1
+        } else if deepSeekHarness.overlayQuickSelection == 0 {
+          deepSeekHarness.overlayQuickSelection = -1
+        }
+      case .right:
+        if deepSeekHarness.overlayQuickSelection == -1 {
+          deepSeekHarness.overlayQuickSelection = 0
+        } else if deepSeekHarness.overlayQuickSelection >= 0 {
+          deepSeekHarness.overlayQuickSelection = min(maxChip, deepSeekHarness.overlayQuickSelection + 1)
+        }
+      case .select:
+        if deepSeekHarness.overlayQuickSelection == -2 {
+          deepSeekHarness.openSettings()
+        } else if deepSeekHarness.overlayQuickSelection == -1 {
+          if deepSeekHarness.hasAPIKey {
+            presentAssistantPromptInput()
+          } else {
+            deepSeekHarness.openSettings()
+          }
+        } else if deepSeekHarness.quickCommands.indices.contains(deepSeekHarness.overlayQuickSelection) {
+          deepSeekHarness.submitCommand(deepSeekHarness.quickCommands[deepSeekHarness.overlayQuickSelection])
+        }
       default: break
       }
       return
@@ -4107,7 +4220,7 @@ struct LibraryScanObservation: Codable {
         presentInstalledAppActions(installedAppRows[focus.row - installedAppFocusOffset][focus.column])
       } else if let focusedItem = focusedGridMediaItem() {
         presentItemActions(for: focusedItem)
-      } else { navigate(.settings) }
+      } else { deepSeekHarness.openOverlay() }
     default: break
     }
   }
@@ -4223,6 +4336,8 @@ struct LibraryScanObservation: Codable {
     case .phoneCompanion:
       phoneCompanion.panelSelection = 0
       phoneCompanion.isPanelPresented = true
+    case .aiAssistant:
+      deepSeekHarness.openSettings()
     case .wifi:
       wifi.present()
     case .bluetooth:
@@ -4237,6 +4352,42 @@ struct LibraryScanObservation: Codable {
     case .appearance: appearanceSelection = TVAppearance.allCases.firstIndex(of: appearance) ?? 0; appearanceVisible = true
     case .navigation: navigationCustomizationIndex = 0; navigationCustomizationVisible = true
     }
+  }
+  func presentAssistantPromptInput() {
+    textEntryTarget = .assistantPrompt
+    inputText = ""
+    inputCursorOffset = 0
+    keyboardDraft = ""
+    clearPinyin()
+    keyboardSession = UUID()
+    keyboardVisible = true
+  }
+  func presentAssistantAPIKeyInput() {
+    textEntryTarget = .assistantAPIKey
+    inputText = ""
+    inputCursorOffset = 0
+    keyboardDraft = ""
+    clearPinyin()
+    keyboardSession = UUID()
+    keyboardVisible = true
+  }
+  func presentAssistantModelInput() {
+    textEntryTarget = .assistantModel
+    inputText = deepSeekHarness.config.effectiveModel
+    inputCursorOffset = inputText.count
+    keyboardDraft = inputText
+    clearPinyin()
+    keyboardSession = UUID()
+    keyboardVisible = true
+  }
+  func presentAssistantBaseURLInput() {
+    textEntryTarget = .assistantBaseURL
+    inputText = deepSeekHarness.config.baseURL
+    inputCursorOffset = inputText.count
+    keyboardDraft = inputText
+    clearPinyin()
+    keyboardSession = UUID()
+    keyboardVisible = true
   }
   func activate() {
     let row = focus.row
