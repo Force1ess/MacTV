@@ -770,7 +770,6 @@ struct NativeMediaPanel: View {
               Label("\(Int(controller.volume * 100))%", systemImage: controller.volume == 0 ? "speaker.slash" : "speaker.wave.2")
                 .foregroundStyle(.secondary)
             }
-            Text(L("← → 快进/快退 15 秒   ·   ↑ ↓ 切歌   ·   确认 播放/暂停")).font(.system(size: 15)).foregroundStyle(.secondary)
           }
         }
       }
@@ -858,13 +857,7 @@ struct NativeMediaPanel: View {
                 Text(controller.message).font(.system(size: 15)).foregroundStyle(.orange)
               }
               Spacer()
-              Text(controller.mode == .video
-                ? "确认 播放/暂停  ·  ← → 快进/快退  ·  ↑ ↓ 上下项"
-                : (controller.mode == .livePhoto
-                  ? "← → 切换  ·  确认 重播实况  ·  ↑ ↓ 隐藏信息"
-                  : "← → 切换  ·  确认 幻灯片  ·  ↑ ↓ 隐藏信息"))
-                .font(.system(size: 14))
-                .foregroundStyle(.white.opacity(0.72))
+
             }
           }
           .padding(.horizontal, 36).padding(.vertical, 22)

@@ -2081,9 +2081,9 @@ struct LibraryScanObservation: Codable {
           if !append { focusFirstModuleItemOnLoad = false }
           loading = false
           rebuildFocus()
-          if moduleLoadFailure != nil, !keyboardVisible, !login.isPresented, detail == nil {
+          if moduleLoadFailure != nil, focus.row > 0, !keyboardVisible, !login.isPresented, detail == nil {
             focus.select(row: mediaFocusOffset + mediaRows.count, column: 0)
-          } else if moveToFirst, !visibleItems.isEmpty, !keyboardVisible, !login.isPresented, detail == nil {
+          } else if moveToFirst, focus.row > 0, !visibleItems.isEmpty, !keyboardVisible, !login.isPresented, detail == nil {
             focus.select(row: mediaFocusOffset, column: 0)
           }
         }

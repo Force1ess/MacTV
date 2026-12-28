@@ -73,7 +73,8 @@ extension AppModel {
         showToast(noteMessage)
       }
       rebuildFocus()
-      if !visibleItems.isEmpty && focus.row < mediaFocusOffset {
+      if focusFirstModuleItemOnLoad && !visibleItems.isEmpty && focus.row > 0 {
+        focusFirstModuleItemOnLoad = false
         focus.select(row: mediaFocusOffset, column: 0)
       }
     }
@@ -263,7 +264,8 @@ extension AppModel {
       )
     }
     rebuildFocus()
-    if !visibleItems.isEmpty && focus.row < mediaFocusOffset {
+    if focusFirstModuleItemOnLoad && !visibleItems.isEmpty && focus.row > 0 {
+      focusFirstModuleItemOnLoad = false
       focus.select(row: mediaFocusOffset, column: 0)
     }
   }
@@ -480,7 +482,8 @@ extension AppModel {
       )
     }
     rebuildFocus()
-    if !visibleItems.isEmpty && focus.row < mediaFocusOffset {
+    if focusFirstModuleItemOnLoad && !visibleItems.isEmpty && focus.row > 0 {
+      focusFirstModuleItemOnLoad = false
       focus.select(row: mediaFocusOffset, column: 0)
     }
   }

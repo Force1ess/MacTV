@@ -1092,10 +1092,12 @@ struct ContextSidebarHintBar: View {
 
       Spacer(minLength: 8)
 
-      Text(model.section == .library ? L("\(model.visibleItems.count) 项") : L("最左列按 ← 展开侧边栏"))
-        .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(.secondary.opacity(0.75))
-        .lineLimit(1)
+      if model.section == .library {
+        Text(L("\(model.visibleItems.count) 项"))
+          .font(.system(size: 13, weight: .medium))
+          .foregroundStyle(.secondary.opacity(0.75))
+          .lineLimit(1)
+      }
     }
   }
 }
@@ -1228,12 +1230,7 @@ struct LeftContextSidebar: View {
     }
   }
 
-  private var footerHint: some View {
-    Text(L("↑ ↓ 选择 · 确认 执行 · → 或 返回 收起"))
-      .font(.system(size: 12))
-      .foregroundStyle(isDark ? Color.white.opacity(0.52) : Color.black.opacity(0.48))
-      .lineLimit(1)
-  }
+
 
   var body: some View {
     let cardTint: Color = isDark ? Color.black.opacity(0.78) : Color.white.opacity(0.84)
@@ -1243,7 +1240,6 @@ struct LeftContextSidebar: View {
       VStack(alignment: .leading, spacing: 16) {
         header
         sectionsList
-        footerHint
       }
       .padding(22)
       .frame(width: 320)

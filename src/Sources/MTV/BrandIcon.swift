@@ -73,52 +73,119 @@ import MTVCore
   }
 
   static let iptvEmblem: NSImage = squircleEmblem(
-    top: NSColor(calibratedRed: 0.08, green: 0.56, blue: 0.96, alpha: 1),
-    bottom: NSColor(calibratedRed: 0.04, green: 0.30, blue: 0.72, alpha: 1)
-  ) { _ in
+    top: NSColor(calibratedRed: 0.11, green: 0.64, blue: 1.0, alpha: 1),
+    bottom: NSColor(calibratedRed: 0.03, green: 0.24, blue: 0.68, alpha: 1)
+  ) { rect in
+    // Soft top-left ambient light sheen
+    let sheen = NSGradient(
+      starting: NSColor.white.withAlphaComponent(0.22),
+      ending: NSColor.white.withAlphaComponent(0.0)
+    )
+    sheen?.draw(in: NSBezierPath(roundedRect: rect, xRadius: 56, yRadius: 56), relativeCenterPosition: NSPoint(x: -0.3, y: 0.6))
+
+    // Modern translucent glass TV screen body
+    let bodyRect = NSRect(x: 42, y: 54, width: 172, height: 118)
+    let bodyPath = NSBezierPath(roundedRect: bodyRect, xRadius: 28, yRadius: 28)
+    NSColor.white.withAlphaComponent(0.18).setFill()
+    bodyPath.fill()
     NSColor.white.setStroke()
+    bodyPath.lineWidth = 11
+    bodyPath.stroke()
+
+    // Broadcast signal waves above top center
+    let waveCenter = NSPoint(x: 128, y: 172)
+    for (radius, alpha) in [(26.0, 0.95), (46.0, 0.62)] {
+      let arc = NSBezierPath()
+      arc.appendArc(withCenter: waveCenter, radius: radius, startAngle: 42, endAngle: 138, clockwise: false)
+      arc.lineWidth = 9
+      arc.lineCapStyle = .round
+      NSColor.white.withAlphaComponent(alpha).setStroke()
+      arc.stroke()
+    }
+
+    // Crisp "LIVE" indicator dot + rounded broadcast play mark inside TV screen
+    NSColor(calibratedRed: 1.0, green: 0.28, blue: 0.30, alpha: 1).setFill()
+    NSBezierPath(ovalIn: NSRect(x: 64, y: 138, width: 14, height: 14)).fill()
+
+    let play = NSBezierPath()
+    play.move(to: NSPoint(x: 112, y: 140))
+    play.line(to: NSPoint(x: 112, y: 86))
+    play.line(to: NSPoint(x: 158, y: 113))
+    play.close()
+    play.lineJoinStyle = .round
     NSColor.white.setFill()
-    let screen = NSBezierPath(roundedRect: NSRect(x: 48, y: 66, width: 160, height: 110), xRadius: 20, yRadius: 20)
-    screen.lineWidth = 14
-    screen.stroke()
-    let stand = NSBezierPath(roundedRect: NSRect(x: 92, y: 42, width: 72, height: 12), xRadius: 6, yRadius: 6)
-    stand.fill()
-    // Crisp play/live glyph inside screen
-    let tri = NSBezierPath()
-    tri.move(to: NSPoint(x: 112, y: 146))
-    tri.line(to: NSPoint(x: 112, y: 96))
-    tri.line(to: NSPoint(x: 154, y: 121))
-    tri.close()
-    tri.fill()
+    play.fill()
   }
 
   static let youtubeEmblem: NSImage = squircleEmblem(
-    top: NSColor(calibratedRed: 0.98, green: 0.14, blue: 0.14, alpha: 1),
-    bottom: NSColor(calibratedRed: 0.76, green: 0.05, blue: 0.08, alpha: 1)
+    top: NSColor(calibratedRed: 0.98, green: 0.98, blue: 0.99, alpha: 1),
+    bottom: NSColor(calibratedRed: 0.90, green: 0.91, blue: 0.94, alpha: 1)
   ) { _ in
-    NSColor.white.setFill()
+    // Authentic crisp red YouTube rounded pill centered on clean light squircle
+    let pill = NSBezierPath(roundedRect: NSRect(x: 38, y: 66, width: 180, height: 124), xRadius: 34, yRadius: 34)
+    NSGradient(
+      starting: NSColor(calibratedRed: 1.0, green: 0.08, blue: 0.08, alpha: 1),
+      ending: NSColor(calibratedRed: 0.84, green: 0.02, blue: 0.04, alpha: 1)
+    )?.draw(in: pill, angle: -90)
+
     let tri = NSBezierPath()
-    tri.move(to: NSPoint(x: 102, y: 174))
-    tri.line(to: NSPoint(x: 102, y: 82))
-    tri.line(to: NSPoint(x: 178, y: 128))
+    tri.move(to: NSPoint(x: 108, y: 156))
+    tri.line(to: NSPoint(x: 108, y: 100))
+    tri.line(to: NSPoint(x: 158, y: 128))
     tri.close()
+    NSColor.white.setFill()
     tri.fill()
   }
 
   static let neteaseEmblem: NSImage = squircleEmblem(
-    top: NSColor(calibratedRed: 0.92, green: 0.14, blue: 0.16, alpha: 1),
-    bottom: NSColor(calibratedRed: 0.68, green: 0.06, blue: 0.10, alpha: 1)
-  ) { _ in
+    top: NSColor(calibratedRed: 0.95, green: 0.13, blue: 0.17, alpha: 1),
+    bottom: NSColor(calibratedRed: 0.72, green: 0.03, blue: 0.08, alpha: 1)
+  ) { rect in
+    // Subtle gloss highlight
+    let sheen = NSGradient(
+      starting: NSColor.white.withAlphaComponent(0.18),
+      ending: NSColor.white.withAlphaComponent(0.0)
+    )
+    sheen?.draw(in: NSBezierPath(roundedRect: rect, xRadius: 56, yRadius: 56), relativeCenterPosition: NSPoint(x: -0.25, y: 0.65))
+
+    // Iconic NetEase Cloud Music flowing spiral-note mark (clean single continuous rounded stroke)
     NSColor.white.setStroke()
-    NSColor.white.setFill()
-    let outer = NSBezierPath(ovalIn: NSRect(x: 56, y: 56, width: 144, height: 144))
-    outer.lineWidth = 14
-    outer.stroke()
-    let inner = NSBezierPath(ovalIn: NSRect(x: 94, y: 94, width: 68, height: 68))
-    inner.lineWidth = 10
-    inner.stroke()
-    let dot = NSBezierPath(ovalIn: NSRect(x: 118, y: 118, width: 20, height: 20))
-    dot.fill()
+    let mark = NSBezierPath()
+    mark.lineWidth = 16
+    mark.lineCapStyle = .round
+    mark.lineJoinStyle = .round
+
+    // Outer open vinyl C-arc wrapping counter-clockwise from upper-right around bottom to right
+    mark.appendArc(withCenter: NSPoint(x: 126, y: 118), radius: 66, startAngle: 124, endAngle: 416, clockwise: false)
+    mark.stroke()
+
+    // Inner rising treble-stem & spiral note curving from top down into the center loop
+    let stem = NSBezierPath()
+    stem.lineWidth = 16
+    stem.lineCapStyle = .round
+    stem.lineJoinStyle = .round
+    stem.move(to: NSPoint(x: 162, y: 194))
+    stem.curve(
+      to: NSPoint(x: 124, y: 186),
+      controlPoint1: NSPoint(x: 150, y: 206),
+      controlPoint2: NSPoint(x: 130, y: 202)
+    )
+    stem.curve(
+      to: NSPoint(x: 140, y: 112),
+      controlPoint1: NSPoint(x: 114, y: 166),
+      controlPoint2: NSPoint(x: 148, y: 140)
+    )
+    stem.curve(
+      to: NSPoint(x: 102, y: 108),
+      controlPoint1: NSPoint(x: 134, y: 88),
+      controlPoint2: NSPoint(x: 102, y: 88)
+    )
+    stem.curve(
+      to: NSPoint(x: 134, y: 134),
+      controlPoint1: NSPoint(x: 102, y: 128),
+      controlPoint2: NSPoint(x: 118, y: 138)
+    )
+    stem.stroke()
   }
 
   static let moonlightEmblem: NSImage = squircleEmblem(

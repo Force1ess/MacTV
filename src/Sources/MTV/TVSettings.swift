@@ -26,10 +26,10 @@ enum TVSetting: Int, CaseIterable {
     "添加、连接与断开蓝牙设备"
   ][rawValue]) }
   var symbol: String { ["rectangle.stack", "folder.badge.plus", "externaldrive.connected.to.line.below", "arrow.clockwise", "play.rectangle", "speaker.wave.2", "sparkles", "arrow.up.left.and.arrow.down.right", "person.crop.circle", "clock", "square.grid.2x2", "questionmark.circle", "circle.lefthalf.filled", "rectangle.topthird.inset.filled", "info.circle", "waveform.path", "iphone.gen3.radiowaves.left.and.right", "wifi", "dot.radiowaves.left.and.right"][rawValue] }
-  static let groupTitles = ["影音控制", "通用设置", "应用设置"]
+  static let groupTitles = ["通用设置", "影音控制", "应用设置"]
   static let groups: [[Self]] = [
-    [.sources, .scan, .audio, .loudness],
     [.wifi, .bluetooth, .phoneCompanion, .appearance, .fullscreen, .about, .information],
+    [.sources, .scan, .audio, .loudness],
     [.accounts, .plugins, .navigation],
   ]
   var row: Int { Self.groups.firstIndex { $0.contains(self) }.map { $0 + 1 } ?? 1 }
@@ -43,7 +43,7 @@ enum TVSetting: Int, CaseIterable {
 struct TVSettings: View {
   @ObservedObject var model: AppModel
   private let groups = TVSetting.groupTitles
-  private let symbols = ["play.rectangle", "gearshape", "square.grid.2x2"]
+  private let symbols = ["gearshape", "play.rectangle", "square.grid.2x2"]
   private var group: Int { model.settingsGroup }
   private var items: [TVSetting] { TVSetting.groups[group - 1] }
   var body: some View {
@@ -74,8 +74,12 @@ struct TVSettings: View {
                 Image(systemName: setting.symbol).font(.system(size: 21)).frame(width: 30)
                 Text(setting.title).font(.system(size: 21, weight: .medium))
                 Spacer()
-                Text(value(setting)).font(.system(size: 17)).foregroundStyle(.secondary).lineLimit(1)
-                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
+                if setting == .loudness {
+                  TVToggleSwitch(isOn: model.loudnessEqualization)
+                } else {
+                  Text(value(setting)).font(.system(size: 17)).foregroundStyle(.secondary).lineLimit(1)
+                  Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
+                }
               }.padding(.horizontal, 22).frame(height: 70)
             }
             if setting != items.last { Divider().padding(.horizontal, 22) }
@@ -103,33 +107,57 @@ struct TVSettings: View {
   }
 }
 
+private struct TVToggleSwitch: View {
+  let isOn: Bool
+  var body: some View {
+    ZStack(alignment: isOn ? .trailing : .leading) {
+      Capsule()
+        .fill(isOn ? Color.green : Color.primary.opacity(0.20))
+        .frame(width: 54, height: 32)
+      Circle()
+        .fill(Color.white)
+        .frame(width: 26, height: 26)
+        .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
+        .padding(3)
+    }
+    .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isOn)
+  }
+}
+
 struct TVAccounts: View {
   @ObservedObject var model: AppModel
   var body: some View {
     let plugins = model.plugins.filter { $0.manifest.authentication != nil }
     ZStack {
       TVPopupBackdrop()
-      VStack(alignment: .leading, spacing: 18) {
-        HStack {
-          Text(L("账号登录")).font(.system(size: 30, weight: .bold))
-          Spacer()
-        }
+      VStack(alignment: .leading, spacing: 20) {
+        Text(L("账号登录"))
+          .font(.system(size: 28, weight: .bold))
         VStack(spacing: 12) {
           ForEach(Array(plugins.enumerated()), id: \.element.id) { index, plugin in
             TVButton(selected: model.accountSettingsIndex == index,
               action: { model.showLogin(plugin) }, hover: { model.accountSettingsIndex = index }) {
-              HStack(spacing: 18) {
-                if let icon = BrandIcon.image(plugin.id) { Image(nsImage: icon).resizable().scaledToFit().frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 11)) }
-                Text(plugin.title).font(.system(size: 21, weight: .semibold))
+              HStack(spacing: 16) {
+                if let icon = BrandIcon.image(plugin.id) {
+                  Image(nsImage: icon).resizable().scaledToFit()
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+                Text(plugin.title).font(.system(size: 20, weight: .semibold))
                 Spacer()
-                Text(model.login.accountTitle(for: plugin)).font(.system(size: 17)).foregroundStyle(.secondary)
-                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
-              }.padding(.horizontal, 22).frame(width: 600, height: 74)
-                .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                Text(model.login.accountTitle(for: plugin)).font(.system(size: 16)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
+              }
+              .padding(.horizontal, 20)
+              .frame(maxWidth: .infinity, minHeight: 72, maxHeight: 72)
+              .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
           }
         }
-      }.padding(30).tvPopupSurface(radius: 28)
+      }
+      .padding(32)
+      .frame(width: 580)
+      .tvPopupSurface(radius: 28)
     }
   }
 }

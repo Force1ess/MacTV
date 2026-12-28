@@ -1781,18 +1781,7 @@ struct KeyboardScreen: View {
     return model.chinese ? L("中文 · 拼音") : "English · \(model.uppercase ? "ABC" : "abc")"
   }
 
-  private var candidateHintText: String {
-    switch model.inputBarFocus {
-    case .textField:
-      return L("← → 移动光标  ·  确认 完成  ·  返回 删除  ·  ↓ 回到键盘")
-    case .microphone:
-      return L("按确认键开始/停止听写  ·  ← 返回输入框")
-    case .phonePairing:
-      return L("按确认键打开手机配对二维码")
-    case .none:
-      return L("↑ 定位输入框 / 语音 / 手机配对")
-    }
-  }
+
 
   private var phonePairingCard: some View {
     VStack(alignment: .leading, spacing: 22) {
@@ -1800,9 +1789,7 @@ struct KeyboardScreen: View {
         Label(L("手机配对输入"), systemImage: "iphone.gen3.radiowaves.left.and.right")
           .font(.system(size: 23, weight: .bold))
         Spacer()
-        Text(L("按返回键回到键盘"))
-          .font(.system(size: 13))
-          .foregroundStyle(.secondary)
+
       }
 
       HStack(spacing: 28) {
@@ -2040,11 +2027,7 @@ struct KeyboardScreen: View {
           ForEach(Array(model.candidateActions.enumerated()), id: \.offset) { index, candidate in
             candidateButton(index: index, candidate: candidate)
           }
-          if model.candidates.isEmpty {
-            Text(candidateHintText)
-              .font(.system(size: 12.5))
-              .foregroundStyle(.secondary)
-          }
+
         }
       }
       .frame(width: contentWidth, height: 34)
@@ -2230,7 +2213,6 @@ struct PlayerScreen: View {
             HStack(spacing: 8) {
               Circle().fill(Color.red).frame(width: 8, height: 8)
               Text(L("直播")).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-              Text(L("← → 快捷切台 · 频道按钮查看列表")).font(.system(size: 13)).foregroundStyle(.white.opacity(0.68))
               Spacer()
             }.padding(.horizontal, 6)
           } else {

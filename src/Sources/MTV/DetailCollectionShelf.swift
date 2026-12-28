@@ -691,20 +691,7 @@ struct PlayerEpisodesPanel: View {
     }
   }
 
-  private var footerHint: some View {
-    let hint: String
-    if model.isLiveBroadcastPlayback {
-      hint = L("↑ ↓ 选台 · 确认 切换 · 返回 关闭")
-    } else if shelf.hasMultipleSeasons {
-      hint = L("↑ ↓ 选集 · 顶部 ← → 切组 · 确认 切换 · 返回 关闭")
-    } else {
-      hint = L("↑ ↓ 选集 · 确认 切换 · 返回 关闭")
-    }
-    return Text(hint)
-      .font(.system(size: 12))
-      .foregroundStyle(.white.opacity(0.55))
-      .lineLimit(1)
-  }
+
 
   var body: some View {
     ZStack(alignment: .trailing) {
@@ -714,7 +701,6 @@ struct PlayerEpisodesPanel: View {
         drawerHeader
         seasonTabs
         episodesList
-        footerHint
       }
       .padding(22)
       .frame(width: 420)

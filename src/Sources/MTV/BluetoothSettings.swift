@@ -497,7 +497,7 @@ struct BluetoothPanel: View {
                 VStack(spacing: 8) {
                   ForEach(Array(controller.pairedDevices.enumerated()), id: \.element.id) { idx, device in
                     let rowIndex = 3 + idx
-                    deviceRow(device, rowIndex: rowIndex, actionHint: device.isConnected ? L("按确认断开") : L("按确认连接"))
+                    deviceRow(device, rowIndex: rowIndex, actionHint: "")
                       .id(rowIndex)
                   }
                 }
@@ -517,7 +517,7 @@ struct BluetoothPanel: View {
                   VStack(spacing: 8) {
                     ForEach(Array(controller.discoveredDevices.enumerated()), id: \.element.id) { idx, device in
                       let rowIndex = 3 + controller.pairedDevices.count + idx
-                      deviceRow(device, rowIndex: rowIndex, actionHint: L("按确认配对"))
+                      deviceRow(device, rowIndex: rowIndex, actionHint: "")
                         .id(rowIndex)
                     }
                   }
@@ -531,9 +531,7 @@ struct BluetoothPanel: View {
           }
         }
 
-        Text(L("遥控 ↑↓ 选择设备，按确认连接/断开或配对，按返回关闭"))
-          .font(.system(size: 14))
-          .foregroundStyle(.secondary)
+
       }
       .padding(32)
       .frame(width: 780)
@@ -575,7 +573,7 @@ struct BluetoothPanel: View {
           Text(device.name)
             .font(.system(size: 19, weight: .semibold))
             .lineLimit(1)
-          Text(selected ? actionHint : device.address)
+          Text(device.address)
             .font(.system(size: 13))
             .foregroundStyle(.secondary)
             .lineLimit(1)

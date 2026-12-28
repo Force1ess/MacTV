@@ -116,11 +116,20 @@ struct WiFiNetworkItem: Identifiable, Equatable {
       } else {
         band = nil
       }
+      var resolvedSSID = ssid.flatMap { $0 == "<redacted>" || $0.isEmpty ? nil : $0 }
+      if resolvedSSID == nil && power && (ip != nil || rssi != nil) {
+        let info = Self.scanViaSystemProfiler(interfaceName: name, preferred: [], fallbackRSSI: rssi ?? 0)
+        resolvedSSID = info.currentSSID
+      }
       DispatchQueue.main.async {
         guard let self else { return }
         self.interfaceName = name
         self.poweredOn = power
-        self.currentSSID = ssid
+        if let resolvedSSID {
+          self.currentSSID = resolvedSSID
+        } else if !power || (ip == nil && rssi == nil) {
+          self.currentSSID = nil
+        }
         self.currentIP = ip
         self.currentRSSI = rssi
         self.currentBand = band
@@ -228,68 +237,88 @@ struct WiFiNetworkItem: Identifiable, Equatable {
         }
         return
       }
-      do {
-        let found = try iface.scanForNetworks(withName: nil)
-        let activeSSID = iface.ssid()
-        var bestBySSID: [String: CWNetwork] = [:]
-        for net in found {
-          guard let ssid = net.ssid, !ssid.isEmpty else { continue }
-          if let existing = bestBySSID[ssid] {
-            if net.rssiValue > existing.rssiValue { bestBySSID[ssid] = net }
+      let found = (try? iface.scanForNetworks(withName: nil)) ?? []
+      let rawActive = iface.ssid()
+      var activeSSID: String? = rawActive.flatMap { $0 == "<redacted>" || $0.isEmpty ? nil : $0 }
+      var bestBySSID: [String: CWNetwork] = [:]
+      for net in found {
+        guard let ssid = net.ssid, !ssid.isEmpty, ssid != "<redacted>" else { continue }
+        if let existing = bestBySSID[ssid] {
+          if net.rssiValue > existing.rssiValue { bestBySSID[ssid] = net }
+        } else {
+          bestBySSID[ssid] = net
+        }
+      }
+      var bySSID: [String: WiFiNetworkItem] = [:]
+      for net in bestBySSID.values {
+        guard let ssid = net.ssid, !ssid.isEmpty, ssid != "<redacted>" else { continue }
+        let secured = !net.supportsSecurity(.none)
+        let band: String
+        switch net.wlanChannel?.channelBand {
+        case .band5GHz: band = "5G"
+        case .band6GHz: band = "6G"
+        case .band2GHz: band = "2.4G"
+        default: band = ""
+        }
+        bySSID[ssid] = WiFiNetworkItem(
+          ssid: ssid,
+          rssi: net.rssiValue,
+          isSecured: secured,
+          isCurrent: activeSSID != nil && activeSSID == ssid,
+          isSaved: preferred.contains(ssid),
+          bandLabel: band
+        )
+      }
+      if bySSID.isEmpty || activeSSID == nil {
+        let fallback = Self.scanViaSystemProfiler(interfaceName: ifaceName, preferred: preferred, fallbackRSSI: iface.rssiValue())
+        if activeSSID == nil, let cur = fallback.currentSSID { activeSSID = cur }
+        for net in fallback.networks {
+          if let existing = bySSID[net.ssid] {
+            if net.isCurrent && !existing.isCurrent { bySSID[net.ssid] = net }
           } else {
-            bestBySSID[ssid] = net
+            bySSID[net.ssid] = net
           }
         }
-        var items: [WiFiNetworkItem] = bestBySSID.values.compactMap { net in
-          guard let ssid = net.ssid, !ssid.isEmpty else { return nil }
-          let secured = !net.supportsSecurity(.none)
-          let band: String
-          switch net.wlanChannel?.channelBand {
-          case .band5GHz: band = "5G"
-          case .band6GHz: band = "6G"
-          case .band2GHz: band = "2.4G"
-          default: band = ""
-          }
-          return WiFiNetworkItem(
-            ssid: ssid,
-            rssi: net.rssiValue,
-            isSecured: secured,
-            isCurrent: activeSSID != nil && activeSSID == ssid,
-            isSaved: preferred.contains(ssid),
-            bandLabel: band
+      }
+      // Mark activeSSID consistently across merged results
+      if let activeSSID, let existing = bySSID[activeSSID], !existing.isCurrent {
+        bySSID[activeSSID] = WiFiNetworkItem(
+          ssid: existing.ssid, rssi: existing.rssi, isSecured: existing.isSecured,
+          isCurrent: true, isSaved: existing.isSaved, bandLabel: existing.bandLabel
+        )
+      }
+      // Ensure saved/preferred networks (like home 5G Wi-Fi) are always reachable even if temporarily hidden by macOS privacy redaction
+      if bySSID.isEmpty {
+        for saved in preferred.prefix(12) {
+          bySSID[saved] = WiFiNetworkItem(
+            ssid: saved,
+            rssi: -65,
+            isSecured: true,
+            isCurrent: activeSSID == saved,
+            isSaved: true,
+            bandLabel: saved.localizedCaseInsensitiveContains("5g") ? "5G" : ""
           )
         }
-        var profilerActiveSSID: String? = activeSSID
-        if items.isEmpty {
-          let fallback = Self.scanViaSystemProfiler(interfaceName: ifaceName, preferred: preferred, fallbackRSSI: iface.rssiValue())
-          items = fallback.networks
-          if profilerActiveSSID == nil { profilerActiveSSID = fallback.currentSSID }
+      }
+      var items = Array(bySSID.values)
+      items.sort { lhs, rhs in
+        if lhs.isCurrent != rhs.isCurrent { return lhs.isCurrent }
+        if lhs.isSaved != rhs.isSaved { return lhs.isSaved }
+        if lhs.rssi != rhs.rssi { return lhs.rssi > rhs.rssi }
+        return lhs.ssid.localizedStandardCompare(rhs.ssid) == .orderedAscending
+      }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.scanning = false
+        self.savedSSIDs = preferred
+        self.scannedCWNetworks = bestBySSID
+        self.networks = items
+        if let activeSSID, !activeSSID.isEmpty {
+          self.currentSSID = activeSSID
         }
-        items.sort { lhs, rhs in
-          if lhs.isCurrent != rhs.isCurrent { return lhs.isCurrent }
-          if lhs.isSaved != rhs.isSaved { return lhs.isSaved }
-          if lhs.rssi != rhs.rssi { return lhs.rssi > rhs.rssi }
-          return lhs.ssid.localizedStandardCompare(rhs.ssid) == .orderedAscending
-        }
-        DispatchQueue.main.async {
-          guard let self else { return }
-          self.scanning = false
-          self.savedSSIDs = preferred
-          self.scannedCWNetworks = bestBySSID
-          self.networks = items
-          if let profilerActiveSSID, !profilerActiveSSID.isEmpty {
-            self.currentSSID = profilerActiveSSID
-          }
-          self.refreshSummary()
-          self.statusMessage = items.isEmpty ? L("未发现附近 Wi-Fi 网络") : L("已发现 \(items.count) 个附近网络")
-          self.clampSelection()
-        }
-      } catch {
-        DispatchQueue.main.async {
-          guard let self else { return }
-          self.scanning = false
-          self.statusMessage = L("扫描 Wi-Fi 失败：") + error.localizedDescription
-        }
+        self.refreshSummary()
+        self.statusMessage = items.isEmpty ? L("未发现附近 Wi-Fi 网络") : L("已发现 \(items.count) 个附近网络")
+        self.clampSelection()
       }
     }
   }
@@ -373,8 +402,8 @@ struct WiFiNetworkItem: Identifiable, Equatable {
     process.standardError = Pipe()
     do {
       try process.run()
-      process.waitUntilExit()
       let data = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
       guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
         let entries = root["SPAirPortDataType"] as? [[String: Any]],
         let first = entries.first,
@@ -566,9 +595,7 @@ struct WiFiPanel: View {
           }
         }
 
-        Text(L("遥控 ↑↓ 选择网络，按确认连接（加密网络支持手机输入密码），按返回关闭"))
-          .font(.system(size: 14))
-          .foregroundStyle(.secondary)
+
       }
       .padding(32)
       .frame(width: 780)
