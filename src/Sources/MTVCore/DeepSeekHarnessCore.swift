@@ -102,6 +102,92 @@ public enum VoiceTriggerRouter {
   }
 }
 
+/// Pure, deterministic speech endpointing state machine designed for both:
+/// 1. Bluetooth push-to-talk virtual microphones (e.g. Xiaomi Remote via SayAll / MiRemoteV 2ch),
+///    where active button hold produces non-zero ambient/voice audio and button release drops to pure digital zero.
+/// 2. Always-on acoustic microphones (MacBook / USB mics), using voice energy + transcript stability VAD.
+/// Never cuts a user off mid-sentence while live audio energy is still present.
+public struct VoiceEndpointDetector: Sendable {
+  public enum Decision: Equatable, Sendable {
+    case keepListening
+    case commit(reason: String)
+    case timeoutNoSpeech
+  }
+
+  public let digitalZeroPeakThreshold: Float = 0.00018
+  public let digitalZeroRMSThreshold: Float = 0.00006
+  public let speechActivityRMSThreshold: Float = 0.010
+
+  public let streamEndCommitDelay: TimeInterval = 0.65
+  public let acousticSilenceCommitDelay: TimeInterval = 2.20
+  public let initialNoSpeechTimeout: TimeInterval = 10.0
+
+  public private(set) var startedAt: TimeInterval
+  public private(set) var hasSeenNonZeroAudio = false
+  public private(set) var hasSeenSpeechEnergy = false
+  public private(set) var hasTranscript = false
+  public private(set) var lastNonZeroAudioAt: TimeInterval
+  public private(set) var lastSpeechActivityAt: TimeInterval
+  public private(set) var lastTranscriptChangeAt: TimeInterval
+
+  public init(startedAt: TimeInterval = 0) {
+    self.startedAt = startedAt
+    self.lastNonZeroAudioAt = startedAt
+    self.lastSpeechActivityAt = startedAt
+    self.lastTranscriptChangeAt = startedAt
+  }
+
+  public mutating func recordAudioFrame(rms: Float, peak: Float, at now: TimeInterval) {
+    let isDigitalZero = peak < digitalZeroPeakThreshold && rms < digitalZeroRMSThreshold
+    if !isDigitalZero {
+      hasSeenNonZeroAudio = true
+      lastNonZeroAudioAt = now
+    }
+    if rms >= speechActivityRMSThreshold {
+      hasSeenSpeechEnergy = true
+      lastSpeechActivityAt = now
+    }
+  }
+
+  public mutating func recordTranscriptChange(at now: TimeInterval) {
+    hasTranscript = true
+    lastTranscriptChangeAt = now
+  }
+
+  public func evaluate(at now: TimeInterval) -> Decision {
+    // Case 1: Virtual remote mic stream (MiRemoteV 2ch) was active and just dropped to pure digital zero
+    // -> user released the remote voice button!
+    if hasSeenNonZeroAudio {
+      let digitalSilence = now - lastNonZeroAudioAt
+      if digitalSilence >= streamEndCommitDelay {
+        if hasTranscript {
+          return .commit(reason: "remote-stream-ended")
+        } else if digitalSilence >= 1.6 {
+          return .timeoutNoSpeech
+        }
+      }
+    }
+
+    // Case 2: Acoustic VAD endpointing — ONLY commit when BOTH live voice energy AND transcript have been quiet
+    if hasTranscript {
+      let quietSinceSpeech = now - lastSpeechActivityAt
+      let quietSinceText = now - lastTranscriptChangeAt
+      if quietSinceSpeech >= acousticSilenceCommitDelay && quietSinceText >= acousticSilenceCommitDelay {
+        return .commit(reason: "acoustic-silence")
+      }
+      return .keepListening
+    }
+
+    // Case 3: No transcript yet — wait generously while audio is still streaming
+    let idleSinceStart = now - startedAt
+    let idleSinceActivity = now - max(lastSpeechActivityAt, lastNonZeroAudioAt)
+    if idleSinceStart >= initialNoSpeechTimeout && idleSinceActivity >= 2.5 {
+      return .timeoutNoSpeech
+    }
+    return .keepListening
+  }
+}
+
 /// Normalizes spoken Chinese TV channel names (e.g. "中央一台", "央视五套", "中央五加", "湖南台")
 /// into canonical lookup terms so voice commands match IPTV playlists reliably.
 public enum ChannelAliasNormalizer {

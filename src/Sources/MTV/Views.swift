@@ -524,27 +524,30 @@ struct RootView: View {
                 } else {
                   settings
                 }
-              }.padding(.horizontal, 64).padding(.bottom, 70).id("top")
+              }.padding(.horizontal, 64).padding(.top, model.section == .home ? 0 : 8).padding(.bottom, 70).id("top")
             }
             .focusEffectDisabled()
             .overlayPreferenceValue(MediaTitleAnchorKey.self) { anchors in
               MediaFocusObserver(model: model, anchors: anchors).allowsHitTesting(false)
             }
             .onChange(of: canvas) { _, _ in
-              guard model.section != .settings, model.focus.row >= model.mediaFocusOffset else { return }
-              scroll.scrollTo("row-\(model.focus.row)", anchor: .center)
+              scrollContent(using: scroll, animated: false)
             }
-            .onChange(of: model.focus.row) { _, row in
-              guard model.section != .settings else { return }
-              withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
-                let showHeading = row == 0 || (model.hasModuleSubnavigation && row < model.mediaFocusOffset)
-                scroll.scrollTo(showHeading ? "top" : "row-\(row)", anchor: showHeading || row == 1 ? .top : .center)
+            .onChange(of: model.focus.row) { _, _ in
+              scrollContent(using: scroll, animated: true)
+            }
+            .onChange(of: model.focus.column) { _, _ in
+              if model.section == .settings {
+                scrollContent(using: scroll, animated: true)
+              }
+            }
+            .onChange(of: model.settingsSidebarFocus) { _, _ in
+              if model.section == .settings {
+                scrollContent(using: scroll, animated: true)
               }
             }
             .onChange(of: model.section) { _, _ in
-              if model.section == .settings { scroll.scrollTo("top", anchor: .top); return }
-              let row = model.focus.row
-              scroll.scrollTo(row == 0 ? "top" : "row-\(row)", anchor: row <= 1 ? .top : .center)
+              scrollContent(using: scroll, animated: false)
             }
           }
         }
@@ -1553,6 +1556,35 @@ struct RootView: View {
           }
         }
       }
+    }
+  }
+  private func scrollContent(using scroll: ScrollViewProxy, animated: Bool) {
+    let apply = {
+      let row = model.focus.row
+      if model.section == .settings {
+        if row == 0 || model.settingsSidebarFocus || model.focus.column == 0 {
+          scroll.scrollTo("top", anchor: .top)
+        } else {
+          scroll.scrollTo("setting-\(model.settingsGroup)-\(model.focus.column)", anchor: nil)
+        }
+        return
+      }
+      let anchorTop: Bool = {
+        if row == 0 { return true }
+        if model.section == .home { return row == 1 }
+        if model.section == .extensions { return row <= 1 }
+        return row <= model.mediaFocusOffset
+      }()
+      if anchorTop {
+        scroll.scrollTo("top", anchor: .top)
+      } else {
+        scroll.scrollTo("row-\(row)", anchor: .center)
+      }
+    }
+    if animated && !reduceMotion {
+      withAnimation(.easeInOut(duration: 0.28)) { apply() }
+    } else {
+      apply()
     }
   }
   var settings: some View { TVSettings(model: model) }

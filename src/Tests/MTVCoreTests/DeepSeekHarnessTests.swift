@@ -120,4 +120,46 @@ struct DeepSeekHarnessTests {
     #expect(DeepSeekJSONRPCProtocol.displayLabel(forToolName: "mactv_audio", argumentsJSON: #"{"action":"set","percent":60}"#) == "音量调至 60%")
     #expect(DeepSeekJSONRPCProtocol.displayLabel(forToolName: "mactv_settings", argumentsJSON: #"{"action":"loudness","enabled":true}"#) == "响度均衡")
   }
+
+  @Test("VoiceEndpointDetector never cuts off mid-sentence while user is speaking and commits cleanly on remote release")
+  func voiceEndpointDetectorNeverCutsOffMidSentence() {
+    var det = VoiceEndpointDetector(startedAt: 100.0)
+
+    // User presses Xiaomi remote mic and starts speaking ("你帮...")
+    det.recordAudioFrame(rms: 0.08, peak: 0.35, at: 100.5)
+    det.recordTranscriptChange(at: 101.2) // partial "你帮" arrives
+
+    // User keeps speaking continuously for 3.5 seconds while on-device ASR hasn't updated partial yet!
+    for step in 1...15 {
+      let t = 101.2 + Double(step) * 0.25
+      det.recordAudioFrame(rms: 0.06, peak: 0.28, at: t)
+      #expect(det.evaluate(at: t) == .keepListening)
+    }
+
+    // User pauses 1.2s mid-sentence while still holding remote mic (ambient room noise rms=0.002, non-zero!)
+    for step in 1...6 {
+      let t = 105.0 + Double(step) * 0.2
+      det.recordAudioFrame(rms: 0.002, peak: 0.01, at: t)
+      #expect(det.evaluate(at: t) == .keepListening)
+    }
+
+    // User finishes sentence and releases remote button -> MiRemoteV 2ch drops to pure digital zero!
+    det.recordTranscriptChange(at: 106.4)
+    det.recordAudioFrame(rms: 0.0, peak: 0.0, at: 106.5)
+    #expect(det.evaluate(at: 106.8) == .keepListening) // < 0.65s
+    #expect(det.evaluate(at: 107.2) == .commit(reason: "remote-stream-ended"))
+  }
+
+  @Test("VoiceEndpointDetector commits cleanly on always-on mic after true acoustic silence")
+  func voiceEndpointDetectorAlwaysOnMicAcousticSilence() {
+    var det = VoiceEndpointDetector(startedAt: 200.0)
+    det.recordAudioFrame(rms: 0.09, peak: 0.40, at: 200.5)
+    det.recordTranscriptChange(at: 201.0)
+
+    // Always-on mic has ambient background hum (rms=0.003, non-zero) — user stopped speaking at 201.0
+    det.recordAudioFrame(rms: 0.003, peak: 0.012, at: 202.0)
+    #expect(det.evaluate(at: 202.5) == .keepListening) // only 1.5s quiet (< 2.2s)
+    det.recordAudioFrame(rms: 0.003, peak: 0.012, at: 203.3)
+    #expect(det.evaluate(at: 203.3) == .commit(reason: "acoustic-silence"))
+  }
 }

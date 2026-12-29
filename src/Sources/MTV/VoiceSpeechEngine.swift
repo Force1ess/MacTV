@@ -4,10 +4,10 @@ import MTVCore
 import Speech
 
 /// Native macOS on-device Speech Recognition + live microphone engine for MacTV.
-/// - Powers the living-room AI Voice Assistant (with real-time transcript, smooth audio level metering,
-///   and natural silence endpointing).
-/// - Also supports deterministic real-audio-file recognition (`SFSpeechURLRecognitionRequest`) so both
-///   voice dictation and voice assistant pipelines can be thoroughly tested using real TTS audio files.
+/// Uses `VoiceEndpointDetector` combining:
+/// 1. Virtual remote mic stream-end detection (MiRemoteV 2ch digital-zero drop on remote button release)
+/// 2. Live acoustic RMS VAD + transcript stability (NEVER cuts off mid-sentence while user is speaking!)
+/// 3. Graceful `endAudio()` trailing-word flush window so the last words of a sentence are never clipped.
 @MainActor final class VoiceSpeechEngine: ObservableObject {
   enum Mode: String, Equatable {
     case assistant
@@ -23,9 +23,10 @@ import Speech
   private var audioEngine: AVAudioEngine?
   private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
   private var recognitionTask: SFSpeechRecognitionTask?
-  private var silenceTimer: Task<Void, Never>?
-  private var initialTimeoutTimer: Task<Void, Never>?
-  private var hasReceivedSpeech = false
+  private var pollTimer: Task<Void, Never>?
+  private var flushTimer: Task<Void, Never>?
+  private var detector = VoiceEndpointDetector(startedAt: 0)
+  private var isEndingAudio = false
   private var latestTranscript = ""
   private var didDeliverFinal = false
   private var onFinalCallback: ((String) -> Void)?
@@ -52,7 +53,7 @@ import Speech
     lastError = nil
     partialTranscript = ""
     latestTranscript = ""
-    hasReceivedSpeech = false
+    isEndingAudio = false
     didDeliverFinal = false
     activeMode = mode
     onPartialCallback = onPartial
@@ -119,14 +120,19 @@ import Speech
       return
     }
 
+    let startNow = ProcessInfo.processInfo.systemUptime
+    self.detector = VoiceEndpointDetector(startedAt: startNow)
+    self.isEndingAudio = false
+
     inputNode.removeTap(onBus: 0)
     inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, weak request] buffer, _ in
       request?.append(buffer)
-      let rms = Self.computeNormalizedRMS(buffer)
+      let stats = Self.computeAudioStats(buffer)
+      let now = ProcessInfo.processInfo.systemUptime
       Task { @MainActor [weak self] in
-        guard let self, self.isListening else { return }
-        // Smooth attack/release for fluid Apple-TV waveform motion
-        self.audioLevel = self.audioLevel * 0.55 + rms * 0.45
+        guard let self, self.isListening, !self.isEndingAudio else { return }
+        self.detector.recordAudioFrame(rms: stats.rms, peak: stats.peak, at: now)
+        self.audioLevel = self.audioLevel * 0.55 + stats.normalizedLevel * 0.45
       }
     }
 
@@ -143,11 +149,21 @@ import Speech
     self.isListening = true
     self.audioLevel = 0.08
 
-    // Guard against staying stuck in listening state if nobody speaks
-    initialTimeoutTimer = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(6.5))
-      guard let self, self.isListening, !self.hasReceivedSpeech else { return }
-      self.fail(L("没听到声音，再按一次麦克风试试"))
+    // Periodic endpoint evaluation (every 120ms) — respects live mic energy & remote stream drain
+    pollTimer = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(120))
+        guard let self, self.isListening, !self.isEndingAudio, !self.didDeliverFinal else { break }
+        let now = ProcessInfo.processInfo.systemUptime
+        switch self.detector.evaluate(at: now) {
+        case .keepListening:
+          break
+        case .commit:
+          self.beginGracefulFlushAndCommit()
+        case .timeoutNoSpeech:
+          self.fail(L("没听到声音，再按一次麦克风试试"))
+        }
+      }
     }
 
     self.recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
@@ -156,23 +172,28 @@ import Speech
         if let result {
           let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
           if !text.isEmpty {
-            self.hasReceivedSpeech = true
-            self.initialTimeoutTimer?.cancel()
-            self.initialTimeoutTimer = nil
+            let changed = text != self.latestTranscript
             self.latestTranscript = text
             self.partialTranscript = text
-            self.onPartialCallback?(text)
-            self.resetSilenceEndpointTimer()
+            if changed {
+              self.detector.recordTranscriptChange(at: ProcessInfo.processInfo.systemUptime)
+              self.onPartialCallback?(text)
+            }
           }
+          // Only finalize immediately on `isFinal` when we are already flushing/ending audio,
+          // OR when no live audio has arrived recently. Never cut off mid-sentence while user is speaking!
           if result.isFinal {
-            self.completeWithCurrentTranscript()
+            let now = ProcessInfo.processInfo.systemUptime
+            let recentlySpeaking = self.detector.hasSeenSpeechEnergy && (now - self.detector.lastSpeechActivityAt) < 1.2
+            if self.isEndingAudio || !recentlySpeaking {
+              self.completeWithCurrentTranscript()
+            }
           }
         } else if let error {
-          if self.hasReceivedSpeech && !self.latestTranscript.isEmpty {
+          if !self.latestTranscript.isEmpty {
             self.completeWithCurrentTranscript()
           } else {
             let ns = error as NSError
-            // Code 216 / 1110 = cancelled or no speech detected
             if ns.code == 1110 || ns.code == 216 {
               self.fail(L("没听清，再说一次试试"))
             } else {
@@ -184,40 +205,25 @@ import Speech
     }
   }
 
-  /// Stops recording and immediately delivers whatever speech has been recognized so far.
+  /// Stops recording gracefully, flushing trailing audio through the recognizer before committing.
   func stopAndCommit() {
-    guard isListening else { return }
-    teardownAudioEngineOnly()
-    if !latestTranscript.isEmpty {
-      completeWithCurrentTranscript()
-    } else {
-      // Give recognizer a brief 350ms grace period to flush trailing buffer before cancelling
-      silenceTimer?.cancel()
-      silenceTimer = Task { @MainActor [weak self] in
-        try? await Task.sleep(for: .milliseconds(350))
-        guard let self, !self.didDeliverFinal else { return }
-        if !self.latestTranscript.isEmpty {
-          self.completeWithCurrentTranscript()
-        } else {
-          self.cancel()
-        }
-      }
-    }
+    guard isListening, !didDeliverFinal else { return }
+    beginGracefulFlushAndCommit()
   }
 
   /// Cancels active listening immediately with zero callbacks fired.
   func cancel() {
-    silenceTimer?.cancel(); silenceTimer = nil
-    initialTimeoutTimer?.cancel(); initialTimeoutTimer = nil
+    pollTimer?.cancel(); pollTimer = nil
+    flushTimer?.cancel(); flushTimer = nil
     teardownAudioEngineOnly()
     recognitionTask?.cancel()
     recognitionTask = nil
     didDeliverFinal = true
+    isEndingAudio = false
     isListening = false
     audioLevel = 0
     partialTranscript = ""
     latestTranscript = ""
-    hasReceivedSpeech = false
     activeMode = nil
     onPartialCallback = nil
     onFinalCallback = nil
@@ -226,8 +232,6 @@ import Speech
 
   // MARK: - Real Audio File Recognition (for TTS / Automated Voice Testing)
 
-  /// Recognizes a real local audio file (`.aiff`, `.wav`, `.m4a`, etc. generated via macOS `say` TTS)
-  /// through Apple's real `SFSpeechRecognizer` engine and emits partial/final callbacks.
   func transcribeAudioFile(
     url: URL,
     mode: Mode,
@@ -321,12 +325,24 @@ import Speech
 
   // MARK: - Internal Helpers
 
-  private func resetSilenceEndpointTimer() {
-    silenceTimer?.cancel()
-    silenceTimer = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .milliseconds(1350))
-      guard let self, self.isListening, !self.didDeliverFinal else { return }
-      self.completeWithCurrentTranscript()
+  /// Ends microphone input and gives `SFSpeechRecognizer` up to 750ms to flush the last decoded words
+  /// (`result.isFinal`) before delivering the final transcript.
+  private func beginGracefulFlushAndCommit() {
+    guard !isEndingAudio, !didDeliverFinal else { return }
+    isEndingAudio = true
+    pollTimer?.cancel(); pollTimer = nil
+    teardownAudioEngineOnly() // Calls recognitionRequest?.endAudio() so ASR flushes buffered speech
+    audioLevel = 0.05
+
+    flushTimer?.cancel()
+    flushTimer = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(750))
+      guard let self, !self.didDeliverFinal else { return }
+      if !self.latestTranscript.isEmpty {
+        self.completeWithCurrentTranscript()
+      } else {
+        self.fail(L("没听清，再说一次试试"))
+      }
     }
   }
 
@@ -343,14 +359,15 @@ import Speech
   private func completeWithCurrentTranscript() {
     guard !didDeliverFinal else { return }
     didDeliverFinal = true
-    silenceTimer?.cancel(); silenceTimer = nil
-    initialTimeoutTimer?.cancel(); initialTimeoutTimer = nil
+    pollTimer?.cancel(); pollTimer = nil
+    flushTimer?.cancel(); flushTimer = nil
     teardownAudioEngineOnly()
     recognitionTask?.finish()
     recognitionTask = nil
 
     let text = latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
     let cb = onFinalCallback
+    isEndingAudio = false
     isListening = false
     audioLevel = 0
     activeMode = nil
@@ -366,14 +383,15 @@ import Speech
   private func fail(_ message: String) {
     guard !didDeliverFinal else { return }
     didDeliverFinal = true
-    silenceTimer?.cancel(); silenceTimer = nil
-    initialTimeoutTimer?.cancel(); initialTimeoutTimer = nil
+    pollTimer?.cancel(); pollTimer = nil
+    flushTimer?.cancel(); flushTimer = nil
     teardownAudioEngineOnly()
     recognitionTask?.cancel()
     recognitionTask = nil
 
     let cb = onErrorCallback
     lastError = message
+    isEndingAudio = false
     isListening = false
     audioLevel = 0
     activeMode = nil
@@ -383,20 +401,22 @@ import Speech
     cb?(message)
   }
 
-  private nonisolated static func computeNormalizedRMS(_ buffer: AVAudioPCMBuffer) -> Float {
-    guard let channelData = buffer.floatChannelData else { return 0 }
+  private nonisolated static func computeAudioStats(_ buffer: AVAudioPCMBuffer) -> (rms: Float, peak: Float, normalizedLevel: Float) {
+    guard let channelData = buffer.floatChannelData else { return (0, 0, 0.04) }
     let frameCount = Int(buffer.frameLength)
-    guard frameCount > 0 else { return 0 }
+    guard frameCount > 0 else { return (0, 0, 0.04) }
     let samples = channelData[0]
     var sum: Float = 0
+    var peak: Float = 0
     for i in 0..<frameCount {
       let s = samples[i]
       sum += s * s
+      let a = abs(s)
+      if a > peak { peak = a }
     }
     let rms = sqrt(sum / Float(frameCount))
-    // Convert dB (-55..0) to 0.0..1.0 range for crisp living-room waveform animation
     let db = 20 * log10(max(rms, 1e-6))
-    let normalized = (db + 52) / 48
-    return min(max(normalized, 0.04), 1.0)
+    let normalized = min(max((db + 52) / 48, 0.04), 1.0)
+    return (rms, peak, normalized)
   }
 }

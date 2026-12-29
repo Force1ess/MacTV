@@ -83,7 +83,7 @@ import MTVCore
       return true
     case .triggerVoiceAssistant:
       let now = Date()
-      if now.timeIntervalSince(lastAssistantTriggerAt) < 0.45 {
+      if now.timeIntervalSince(lastAssistantTriggerAt) < 0.75 {
         return true // absorb rapid double-Fn bounce from SayAll/macOS
       }
       lastAssistantTriggerAt = now

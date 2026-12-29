@@ -63,7 +63,7 @@ struct TVSettings: View {
         }
         Spacer(minLength: 12)
       }.frame(width: 280)
-      VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 14) {
         Text(LT(groups[group - 1])).font(.system(size: 26, weight: .bold)).padding(.bottom, 2)
         VStack(spacing: 2) {
           ForEach(items, id: \.rawValue) { setting in
@@ -72,8 +72,8 @@ struct TVSettings: View {
                 model.settingsSidebarFocus = false; model.focus.select(row: setting.row, column: setting.column)
               }) {
               HStack(spacing: 16) {
-                Image(systemName: setting.symbol).font(.system(size: 21)).frame(width: 30)
-                Text(setting.title).font(.system(size: 21, weight: .medium))
+                Image(systemName: setting.symbol).font(.system(size: 20)).frame(width: 28)
+                Text(setting.title).font(.system(size: 20, weight: .medium))
                 Spacer()
                 if setting == .loudness {
                   TVToggleSwitch(isOn: model.loudnessEqualization)
@@ -81,8 +81,9 @@ struct TVSettings: View {
                   Text(value(setting)).font(.system(size: 17)).foregroundStyle(.secondary).lineLimit(1)
                   Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
                 }
-              }.padding(.horizontal, 22).frame(height: 70)
+              }.padding(.horizontal, 22).frame(height: 58)
             }
+            .id("setting-\(setting.row)-\(setting.column)")
             if setting != items.last { Divider().padding(.horizontal, 22) }
           }
         }.padding(8).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 22))
