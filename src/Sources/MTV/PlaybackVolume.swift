@@ -127,12 +127,17 @@ extension AppModel {
     }
   }
   func setPlaybackVolume(_ volume: Float) {
-    guard volume.isFinite, (0...PlaybackVolumeControl.maxVolume).contains(volume), playbackPresented else { return }
+    guard volume.isFinite, (0...PlaybackVolumeControl.maxVolume).contains(volume) else { return }
     let effective = PlaybackVolumeControl.clamped(volume * systemPlaybackGain)
     let persist: (Float) -> Void = { value in
       if !CommandLine.arguments.contains("--ui-smoke"), value > 0 {
         UserDefaults.standard.set(value, forKey: PlaybackVolumeControl.preferenceKey)
       }
+    }
+    if !playbackPresented {
+      playbackVolume = volume
+      if volume > 0 { lastNonzeroVolume = volume; persist(volume) }
+      return
     }
     if let engine = mpvEngine {
       Task { [weak self, weak engine] in
@@ -156,6 +161,9 @@ extension AppModel {
       }
     } else if let player {
       applyAVPlayerVolume(player, gain: effective)
+      playbackVolume = volume
+      if volume > 0 { lastNonzeroVolume = volume; persist(volume) }
+    } else {
       playbackVolume = volume
       if volume > 0 { lastNonzeroVolume = volume; persist(volume) }
     }

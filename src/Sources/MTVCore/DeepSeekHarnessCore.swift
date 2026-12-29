@@ -27,7 +27,7 @@ public enum DeepSeekProviderKind: String, CaseIterable, Codable, Sendable {
 
   public var suggestedModels: [String] {
     switch self {
-    case .deepseekOfficial: ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"]
+    case .deepseekOfficial: ["deepseek-flash", "deepseek-chat", "deepseek-v4-pro", "deepseek-reasoner"]
     case .openaiCompatible: ["deepseek-chat", "deepseek-reasoner", "gpt-4o-mini"]
     }
   }
@@ -72,6 +72,149 @@ public struct DeepSeekHarnessConfig: Equatable, Codable, Sendable {
   }
 }
 
+/// Pure, deterministic routing of the remote microphone / voice key:
+/// - Active text input -> voice dictation into the input field (never hijacks into AI assistant).
+/// - No active text input -> summons or toggles the AI voice assistant.
+public enum VoiceKeyRoute: Equatable, Sendable {
+  case ignore
+  case deferToSystemDictation
+  case triggerAppDictation
+  case triggerVoiceAssistant
+}
+
+public enum VoiceTriggerRouter {
+  public static func route(
+    keyboardVisible: Bool,
+    keyboardSecret: Bool,
+    loginPresented: Bool,
+    isFnKey: Bool,
+    macOSHandlesFnDictationNatively: Bool
+  ) -> VoiceKeyRoute {
+    guard !loginPresented else { return .ignore }
+    if keyboardVisible {
+      guard !keyboardSecret else { return .ignore }
+      if isFnKey && macOSHandlesFnDictationNatively {
+        return .deferToSystemDictation
+      }
+      return .triggerAppDictation
+    }
+    return .triggerVoiceAssistant
+  }
+}
+
+/// Normalizes spoken Chinese TV channel names (e.g. "中央一台", "央视五套", "中央五加", "湖南台")
+/// into canonical lookup terms so voice commands match IPTV playlists reliably.
+public enum ChannelAliasNormalizer {
+  private static let digitMap: [(String, String)] = [
+    ("十七", "17"), ("十六", "16"), ("十五", "15"), ("十四", "14"), ("十三", "13"),
+    ("十二", "12"), ("十一", "11"), ("十", "10"),
+    ("一", "1"), ("二", "2"), ("三", "3"), ("四", "4"), ("五", "5"),
+    ("六", "6"), ("七", "7"), ("八", "8"), ("九", "9"),
+  ]
+
+  private static let provinceAliases: [String: String] = [
+    "湖南": "湖南卫视",
+    "芒果": "湖南卫视",
+    "芒果台": "湖南卫视",
+    "浙江": "浙江卫视",
+    "东方": "东方卫视",
+    "上海东方": "东方卫视",
+    "江苏": "江苏卫视",
+    "荔枝台": "江苏卫视",
+    "北京": "北京卫视",
+    "广东": "广东卫视",
+    "深圳": "深圳卫视",
+    "安徽": "安徽卫视",
+    "山东": "山东卫视",
+    "天津": "天津卫视",
+    "重庆": "重庆卫视",
+    "四川": "四川卫视",
+    "河南": "河南卫视",
+    "湖北": "湖北卫视",
+    "辽宁": "辽宁卫视",
+    "黑龙江": "黑龙江卫视",
+    "吉林": "吉林卫视",
+    "江西": "江西卫视",
+    "福建东南": "东南卫视",
+    "东南": "东南卫视",
+    "凤凰中文": "凤凰卫视中文台",
+    "凤凰资讯": "凤凰卫视资讯台",
+  ]
+
+  public static func normalize(_ raw: String) -> String {
+    var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !s.isEmpty else { return "" }
+
+    // Strip common spoken filler suffixes/prefixes
+    for prefix in ["打开", "播放", "切换到", "切到", "换到", "看", "收看"] {
+      if s.hasPrefix(prefix), s.count > prefix.count {
+        s = String(s.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+      }
+    }
+
+    let lower = s.lowercased()
+    // Match CCTV spoken aliases: 中央一台 / 央视一套 / 中央5加 / cctv 5+ / cctv五套
+    let cctvPrefixes = ["中央电视台", "中央", "央视", "cctv-", "cctv "]
+    let hasCCTVPrefix = cctvPrefixes.contains(where: { lower.hasPrefix($0) }) || lower.hasPrefix("cctv")
+    if hasCCTVPrefix {
+      var rest = lower
+      for p in ["中央电视台", "中央", "央视", "cctv-", "cctv ", "cctv"] {
+        if rest.hasPrefix(p) {
+          rest = String(rest.dropFirst(p.count))
+          break
+        }
+      }
+      var hasPlus = rest.contains("+") || rest.contains("加") || rest.contains("plus")
+      rest = rest
+        .replacingOccurrences(of: "加", with: "")
+        .replacingOccurrences(of: "plus", with: "")
+        .replacingOccurrences(of: "+", with: "")
+        .replacingOccurrences(of: "频道", with: "")
+        .replacingOccurrences(of: "综合", with: "")
+        .replacingOccurrences(of: "财经", with: "")
+        .replacingOccurrences(of: "综艺", with: "")
+        .replacingOccurrences(of: "体育赛事", with: "")
+        .replacingOccurrences(of: "体育", with: "")
+        .replacingOccurrences(of: "电影", with: "")
+        .replacingOccurrences(of: "新闻", with: "")
+        .replacingOccurrences(of: "少儿", with: "")
+        .replacingOccurrences(of: "音乐", with: "")
+        .replacingOccurrences(of: "套", with: "")
+        .replacingOccurrences(of: "台", with: "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      for (zh, num) in digitMap {
+        rest = rest.replacingOccurrences(of: zh, with: num)
+      }
+      let digits = rest.filter(\.isNumber)
+      if !digits.isEmpty {
+        return "CCTV-\(digits)\(hasPlus ? "+" : "")"
+      }
+      if lower.contains("新闻") { return "CCTV-13" }
+      if lower.contains("体育赛事") { hasPlus = true; return "CCTV-5+" }
+      if lower.contains("体育") { return "CCTV-5" }
+      if lower.contains("电影") { return "CCTV-6" }
+      if lower.contains("少儿") { return "CCTV-14" }
+      if lower.contains("音乐") { return "CCTV-15" }
+      if lower.contains("财经") { return "CCTV-2" }
+      if lower.contains("综艺") { return "CCTV-3" }
+      if lower.contains("综合") { return "CCTV-1" }
+    }
+
+    // Match provincial satellite TV aliases (e.g. "湖南台" -> "湖南卫视")
+    let cleanedProvince = s
+      .replacingOccurrences(of: "电视台", with: "")
+      .replacingOccurrences(of: "台", with: "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if let mapped = provinceAliases[cleanedProvince] {
+      return mapped
+    }
+    if let mapped = provinceAliases[s] {
+      return mapped
+    }
+    return s
+  }
+}
+
 public enum DeepSeekHarnessPatchBuilder {
   private static func yamlSingleQuoted(_ raw: String) -> String {
     "'" + raw.replacingOccurrences(of: "'", with: "''") + "'"
@@ -95,7 +238,7 @@ public enum DeepSeekHarnessPatchBuilder {
       "  config:",
       "    includeHarnessIdentity: false",
       "    includeRuntimeContext: false",
-      "    personaPrefix: '你是 MacTV 客厅中枢控制助手，运行在 DeepSeek Harness 上。'",
+      "    personaPrefix: '你是 MacTV 客厅中枢语音与控制助手，运行在 DeepSeek Harness 上。'",
     ]
 
     var inserts: [String] = [
@@ -147,8 +290,8 @@ public enum DeepSeekJSONRPCProtocol {
       "method": method,
       "params": params,
     ]
-    var data = try JSONSerialization.data(withJSONObject: payload, options: [])
-    data.append(0x0A) // newline-delimited JSON-RPC framing
+    var data = try JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes])
+    data.append(0x0A)
     return data
   }
 
@@ -158,20 +301,22 @@ public enum DeepSeekJSONRPCProtocol {
       "provider": config.provider.rawValue,
       "model": config.effectiveModel,
     ]
-    let effort = config.reasoningEffort.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !effort.isEmpty && config.provider == .deepseekOfficial {
-      params["reasoningEffort"] = effort
+    if !config.reasoningEffort.isEmpty, config.provider == .deepseekOfficial {
+      params["reasoningEffort"] = config.reasoningEffort
     }
     return try encodeRequest(id: id, method: "initialize", params: params)
   }
 
-  public static func encodeSessionPrompt(id: Int, sessionId: String, text: String) throws -> Data {
-    let params: [String: Any] = [
+  public static func encodeSessionPrompt(id: Int, sessionId: String, text: String, timeZone: String? = TimeZone.current.identifier) throws -> Data {
+    var params: [String: Any] = [
       "sessionId": sessionId,
       "contentBlocks": [
         ["type": "text", "text": text]
       ],
     ]
+    if let tz = timeZone, !tz.isEmpty {
+      params["timeZone"] = tz
+    }
     return try encodeRequest(id: id, method: "session/prompt", params: params)
   }
 
@@ -232,7 +377,16 @@ public enum DeepSeekJSONRPCProtocol {
       case "tool/call":
         let callId = (body["callId"] as? String) ?? ""
         let name = (body["name"] as? String) ?? ""
-        let args = (body["arguments"] as? String) ?? ""
+        let args: String
+        if let rawStr = body["arguments"] as? String {
+          args = rawStr
+        } else if let dict = body["arguments"] as? [String: Any],
+                  let d = try? JSONSerialization.data(withJSONObject: dict),
+                  let s = String(data: d, encoding: .utf8) {
+          args = s
+        } else {
+          args = ""
+        }
         return .toolCall(sessionId: sid, callId: callId, name: name, arguments: args)
 
       case "tool/result":
@@ -271,24 +425,108 @@ public enum DeepSeekJSONRPCProtocol {
     return ""
   }
 
-  public static func displayLabel(forToolName name: String) -> String {
+  public static func displayLabel(forToolName name: String, argumentsJSON: String = "") -> String {
+    let args: [String: Any] = {
+      guard !argumentsJSON.isEmpty,
+            let d = argumentsJSON.data(using: .utf8),
+            let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [:] }
+      return obj
+    }()
+
     switch name {
-    case "mactv_get_state": return "读取当前状态"
-    case "mactv_navigate_tab": return "切换标签页"
-    case "mactv_open_plugin": return "打开插件"
-    case "mactv_open_app": return "启动应用"
-    case "mactv_search": return "执行搜索"
-    case "mactv_select_item": return "打开内容"
-    case "mactv_switch_feed": return "切换频道/排序"
-    case "mactv_playback_control": return "控制播放"
-    case "mactv_episode_control": return "切换选集"
-    case "mactv_iptv_channel": return "切换直播频道"
-    case "mactv_playback_quality": return "切换清晰度"
-    case "mactv_playback_tracks": return "切换音轨/字幕"
-    case "mactv_volume_control": return "调节音量"
-    case "mactv_navigation_action": return "界面导航"
-    case "mactv_system_settings": return "系统设置"
-    default: return name
+    case "mactv_inspect":
+      switch (args["scope"] as? String)?.lowercased() {
+      case "channels": return "查询直播频道"
+      case "apps": return "查询本机应用"
+      case "playback": return "查询播放状态"
+      case "items": return "查看当前列表"
+      default: return "查看状态"
+      }
+
+    case "mactv_navigate":
+      if let panel = (args["panel"] as? String)?.lowercased() {
+        let panelNames = ["wifi": "Wi-Fi 设置", "bluetooth": "蓝牙设置", "accounts": "账号管理", "phone": "手机配对", "plugins": "插件管理", "assistant": "助手设置"]
+        if let label = panelNames[panel] { return "打开\(label)" }
+      }
+      if let dest = (args["destination"] as? String)?.lowercased() {
+        let destNames = [
+          "home": "首页", "library": "影片库", "bilibili": "哔哩哔哩", "quark": "夸克网盘",
+          "apps": "应用", "settings": "设置", "iptv": "电视直播", "youtube": "YouTube",
+          "netease": "网易云音乐", "moonlight": "Moonlight", "retroarch": "RetroArch",
+          "photos": "相册", "music": "音乐",
+        ]
+        if let label = destNames[dest] { return "打开\(label)" }
+      }
+      if let act = (args["action"] as? String)?.lowercased() {
+        switch act {
+        case "back": return "返回上一级"
+        case "refresh": return "刷新页面"
+        case "sidebar_open": return "展开侧边栏"
+        case "sidebar_close": return "收起侧边栏"
+        case "fullscreen_toggle": return "切换全屏"
+        default: break
+        }
+      }
+      return "页面导航"
+
+    case "mactv_content":
+      switch (args["action"] as? String)?.lowercased() {
+      case "search":
+        if let q = args["query"] as? String, !q.isEmpty { return "搜索「\(q.prefix(12))」" }
+        return "搜索内容"
+      case "play_channel":
+        if let ch = args["query"] as? String, !ch.isEmpty { return "切换 \(ch.prefix(14))" }
+        return "切换直播频道"
+      case "launch_app":
+        if let app = args["query"] as? String, !app.isEmpty { return "启动 \(app.prefix(14))" }
+        return "启动应用"
+      case "play_item": return "打开内容"
+      default: return "内容操作"
+      }
+
+    case "mactv_playback":
+      switch (args["action"] as? String)?.lowercased() {
+      case "play": return "继续播放"
+      case "pause": return "暂停播放"
+      case "toggle": return "播放/暂停"
+      case "stop": return "停止播放"
+      case "seek_by", "seek_to": return "调整进度"
+      case "rate": return "调整倍速"
+      case "episode":
+        switch (args["direction"] as? String)?.lowercased() {
+        case "next": return "下一集"
+        case "previous": return "上一集"
+        default: return "切换选集"
+        }
+      case "quality": return "切换清晰度"
+      case "audio_track": return "切换音轨"
+      case "subtitle": return "切换字幕"
+      default: return "播放控制"
+      }
+
+    case "mactv_audio":
+      switch (args["action"] as? String)?.lowercased() {
+      case "up": return "调大音量"
+      case "down": return "调小音量"
+      case "mute": return "静音"
+      case "unmute": return "取消静音"
+      case "toggle_mute": return "切换静音"
+      case "set":
+        if let pct = (args["percent"] as? NSNumber)?.intValue { return "音量调至 \(pct)%" }
+        return "调节音量"
+      default: return "调节音量"
+      }
+
+    case "mactv_settings":
+      switch (args["action"] as? String)?.lowercased() {
+      case "appearance": return "切换外观"
+      case "loudness": return "响度均衡"
+      case "scan_library": return "扫描影片库"
+      default: return "系统设置"
+      }
+
+    default:
+      return name
     }
   }
 }

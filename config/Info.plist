@@ -12,6 +12,7 @@
 <key>NSNetworkVolumesUsageDescription</key><string>MacTV reads and plays media from the network folders you choose. Your files are not changed.</string>
 <key>NSLocalNetworkUsageDescription</key><string>MacTV connects to the NAS and local media services you choose.</string>
 <key>NSMicrophoneUsageDescription</key><string>MacTV uses your microphone for voice search and dictation on TV.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>MacTV uses on-device speech recognition for living-room voice commands and voice search.</string>
 <key>NSPhotoLibraryUsageDescription</key><string>MacTV reads your Apple Photos library so you can browse your photos, favorites, and albums on TV.</string>
 <key>NSAppleEventsUsageDescription</key><string>MacTV connects to Apple Music so you can browse your playlists and control playback on TV.</string>
 <key>NSAppleMusicUsageDescription</key><string>MacTV reads your local Music library to browse and play downloaded, unprotected tracks.</string>

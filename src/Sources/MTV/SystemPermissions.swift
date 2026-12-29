@@ -4,7 +4,9 @@ import CoreBluetooth
 import CoreServices
 import Foundation
 import MTVCore
+import AVFoundation
 import Photos
+import Speech
 
 /// Centralized macOS TCC permission manager.
 /// Core rule: runtime browsing NEVER pops permission dialogs.
@@ -72,6 +74,24 @@ enum SystemPermissions {
     AXIsProcessTrusted() ? .granted : .notRequested
   }
 
+  static func microphoneStatus() -> State {
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized: return .granted
+    case .notDetermined: return .notRequested
+    case .denied, .restricted: return .denied
+    @unknown default: return .denied
+    }
+  }
+
+  static func speechRecognitionStatus() -> State {
+    switch SFSpeechRecognizer.authorizationStatus() {
+    case .authorized: return .granted
+    case .notDetermined: return .notRequested
+    case .denied, .restricted: return .denied
+    @unknown default: return .denied
+    }
+  }
+
   // MARK: - Explicit Onboarding / Install-Time Requests ONLY
 
   @discardableResult
@@ -129,9 +149,33 @@ enum SystemPermissions {
     }
   }
 
+  @discardableResult
+  static func requestMicrophoneForSetup() async -> State {
+    let current = microphoneStatus()
+    if current == .granted { return .granted }
+    if current == .denied { return .denied }
+    let granted = await AVCaptureDevice.requestAccess(for: .audio)
+    return granted ? .granted : .denied
+  }
+
+  @discardableResult
+  static func requestSpeechRecognitionForSetup() async -> State {
+    let current = speechRecognitionStatus()
+    if current == .granted { return .granted }
+    if current == .denied { return .denied }
+    let status = await withCheckedContinuation { cont in
+      SFSpeechRecognizer.requestAuthorization { result in
+        cont.resume(returning: result)
+      }
+    }
+    return status == .authorized ? .granted : .denied
+  }
+
   static func requestAllBundledPermissionsForSetup() async {
     _ = await requestPhotosForSetup()
     _ = await requestAppleMusicForSetup()
+    _ = await requestMicrophoneForSetup()
+    _ = await requestSpeechRecognitionForSetup()
   }
 
   /// Called ONLY when installing/approving a plugin in PluginManager.
@@ -152,7 +196,7 @@ enum SystemPermissions {
   static func openPrivacyPane(_ pane: String) {
     let allowed = [
       "Privacy_AllFiles", "Privacy_FilesAndFolders", "Privacy_Photos",
-      "Privacy_Automation", "Privacy_Accessibility", "Privacy_Bluetooth"
+      "Privacy_Automation", "Privacy_Accessibility", "Privacy_Bluetooth", "Privacy_Microphone", "Privacy_SpeechRecognition"
     ]
     guard allowed.contains(pane),
           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) else { return }

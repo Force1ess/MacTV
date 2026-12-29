@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import MTVCore
 import SwiftUI
@@ -30,16 +31,23 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
 }
 
 /// Manages the embedded official DeepSeek Harness (`@deepseek-ai/dsh --profile sdk-minimal`)
-/// child process, stdio JSON-RPC 2.0 session, secure API key storage, and TV assistant UI state.
+/// child process, stdio JSON-RPC 2.0 session, secure API key storage, native voice listening
+/// with audio ducking, and Apple TV-grade living-room assistant UI state.
 @MainActor final class DeepSeekHarnessController: ObservableObject {
+  enum PresentationStyle: String, Equatable {
+    case voiceCompact
+    case interactivePanel
+  }
+
   static let configKey = "mtv.deepseek.harness.config.v1"
   static let credentialService = "local.mtv.preview.deepseek-harness"
   static let credentialAccount = "api-key"
 
   @Published var isOverlayPresented = false
+  @Published var presentationStyle: PresentationStyle = .interactivePanel
   @Published var isSettingsPresented = false
   @Published var settingsSelection = 0
-  @Published var overlayQuickSelection = -1 // -1 = input bar, >= 0 = quick command chips
+  @Published var overlayQuickSelection = -1 // -2 = settings, -1 = input bar, >= 0 = quick chips
 
   @Published var config: DeepSeekHarnessConfig
   @Published private(set) var hasAPIKey = false
@@ -48,27 +56,36 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
   @Published private(set) var statusMessage = ""
   @Published private(set) var turns: [DeepSeekAssistantTurn] = []
   @Published var draftText = ""
+  @Published private(set) var voiceNotice: String?
+
+  let voiceEngine = VoiceSpeechEngine()
 
   let quickCommands: [String] = [
     "下一集",
-    "打开电视直播",
-    "切到哔哩哔哩",
-    "切到 YouTube",
+    "看 CCTV-1",
+    "哔哩哔哩热门",
+    "打开 YouTube",
     "调大音量",
   ]
 
   private weak var model: AppModel?
   private let bridge = MacTVHarnessBridge()
   private let credentials = LocalCredentialStore(service: DeepSeekHarnessController.credentialService)
+  private var voiceSubscription: AnyCancellable?
   private var process: Process?
   private var stdinHandle: FileHandle?
   private var stdoutTask: Task<Void, Never>?
   private var stderrTask: Task<Void, Never>?
+  private var autoDismissTask: Task<Void, Never>?
   private var nextRPCID = 1
   private var pendingRPC: [Int: CheckedContinuation<[String: String], Error>] = [:]
   private var sessionID = "mactv-\(UUID().uuidString.prefix(8))"
   private var isInitialized = false
   private var lastStderrTail = ""
+
+  // Audio ducking state during active voice listening
+  private var duckedOriginalVolume: Float?
+  private var userMutatedVolumeInTurn = false
 
   init() {
     if !CommandLine.arguments.contains("--ui-smoke"),
@@ -79,6 +96,9 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
       self.config = DeepSeekHarnessConfig()
     }
     self.hasAPIKey = (try? loadAPIKey()) != nil
+    self.voiceSubscription = voiceEngine.objectWillChange.sink { [weak self] _ in
+      self?.objectWillChange.send()
+    }
   }
 
   func attach(model: AppModel) {
@@ -122,9 +142,9 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
        FileManager.default.fileExists(atPath: bundled) {
       return bundled
     }
-    let cwdCandidate = FileManager.default.currentDirectoryPath + "/resources/deepseek-harness/mactv-control-plugin.mjs"
+    let cwdCandidate = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+      .appendingPathComponent("resources/deepseek-harness/mactv-control-plugin.mjs").path
     if FileManager.default.fileExists(atPath: cwdCandidate) { return cwdCandidate }
-    if FileManager.default.fileExists(atPath: runtimePluginURL.path) { return runtimePluginURL.path }
     return nil
   }
 
@@ -134,12 +154,38 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
 
   var bridgePort: UInt16 { bridge.port }
 
-  // MARK: - Config & Credential Storage (0600, never logged or written to YAML)
+  // MARK: - Credentials & Config
 
-  func saveConfig(_ updated: DeepSeekHarnessConfig) {
-    config = updated
-    if !CommandLine.arguments.contains("--ui-smoke"),
-       let data = try? JSONEncoder().encode(updated) {
+  func loadAPIKey() throws -> String? {
+    guard let data = try credentials.load(account: Self.credentialAccount),
+          let value = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !value.isEmpty else {
+      return nil
+    }
+    return value
+  }
+
+  func saveAPIKey(_ raw: String) {
+    let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    do {
+      if cleaned.isEmpty {
+        try credentials.remove(account: Self.credentialAccount)
+        hasAPIKey = false
+      } else {
+        try credentials.save(Data(cleaned.utf8), account: Self.credentialAccount)
+        hasAPIKey = true
+      }
+      Task { [weak self] in
+        await self?.restartRuntime()
+      }
+    } catch {
+      statusMessage = error.localizedDescription
+    }
+  }
+
+  func saveConfig(_ next: DeepSeekHarnessConfig) {
+    config = next
+    if let data = try? JSONEncoder().encode(next) {
       UserDefaults.standard.set(data, forKey: Self.configKey)
     }
     Task { [weak self] in
@@ -147,52 +193,53 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
     }
   }
 
-  func loadAPIKey() throws -> String? {
-    if let envKey = ProcessInfo.processInfo.environment["DEEPSEEK_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-       !envKey.isEmpty {
-      return envKey
-    }
-    guard let data = try credentials.load(account: Self.credentialAccount) else { return nil }
-    let key = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    return key.isEmpty ? nil : key
+  func resetSession() {
+    turns.removeAll()
+    voiceNotice = nil
+    sessionID = "mactv-\(UUID().uuidString.prefix(8))"
+    statusMessage = L("已开启新对话")
   }
 
-  func saveAPIKey(_ raw: String) {
-    let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    do {
-      if clean.isEmpty {
-        try credentials.remove(account: Self.credentialAccount)
-        hasAPIKey = false
-        statusMessage = L("已清除 API Key")
-      } else {
-        try credentials.save(Data(clean.utf8), account: Self.credentialAccount)
-        hasAPIKey = true
-        statusMessage = L("已安全保存 API Key，正在重启助手引擎…")
-      }
-      Task { [weak self] in
-        await self?.restartRuntime()
-      }
-    } catch {
-      statusMessage = L("保存凭据失败：\(error.localizedDescription)")
-    }
-  }
+  // MARK: - UI Navigation & Voice Summon
 
-  // MARK: - Overlay & Settings Presentation
-
-  func openOverlay() {
+  func openOverlay(style: PresentationStyle = .interactivePanel) {
+    cancelAutoDismiss()
+    voiceNotice = nil
     isSettingsPresented = false
+    presentationStyle = style
     isOverlayPresented = true
     overlayQuickSelection = -1
-    Task { [weak self] in
-      await self?.ensureRuntimeStarted(silent: false)
+    if !isInitialized && runtimeState != "starting" {
+      Task { [weak self] in
+        await self?.ensureRuntimeStarted(silent: false)
+      }
+    }
+  }
+
+  func expandToInteractivePanel() {
+    cancelAutoDismiss()
+    if presentationStyle != .interactivePanel {
+      presentationStyle = .interactivePanel
+      overlayQuickSelection = -1
     }
   }
 
   func closeOverlay() {
+    cancelAutoDismiss()
+    if voiceEngine.isListening {
+      voiceEngine.cancel()
+    }
+    restoreDuckedVolumeIfNeeded()
+    voiceNotice = nil
     isOverlayPresented = false
   }
 
   func openSettings() {
+    cancelAutoDismiss()
+    if voiceEngine.isListening {
+      voiceEngine.cancel()
+      restoreDuckedVolumeIfNeeded()
+    }
     isOverlayPresented = false
     settingsSelection = 0
     isSettingsPresented = true
@@ -202,36 +249,241 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
     isSettingsPresented = false
   }
 
-  func resetSession() {
-    sessionID = "mactv-\(UUID().uuidString.prefix(8))"
-    turns = []
-    statusMessage = L("已重置对话上下文")
+  /// Called when the remote microphone button is pressed while NO text input box is open.
+  /// - If not listening: opens compact floating assistant and starts listening immediately.
+  /// - If already listening: stops listening and immediately dispatches recognized speech.
+  func handleRemoteVoiceKeyPressed() {
+    cancelAutoDismiss()
+    if voiceEngine.isListening {
+      voiceEngine.stopAndCommit()
+      return
+    }
+    if runtimeState == "running" {
+      // Keep visible while executing; don't clobber an active turn
+      isOverlayPresented = true
+      return
+    }
+    if !isOverlayPresented {
+      openOverlay(style: .voiceCompact)
+    }
+    startVoiceListening()
+  }
+
+  func startVoiceListening() {
+    cancelAutoDismiss()
+    voiceNotice = nil
+    guard hasAPIKey else {
+      presentationStyle = .interactivePanel
+      isOverlayPresented = true
+      voiceNotice = L("请先在「设置 → 通用设置 → AI 控制助手」填入 API Key")
+      return
+    }
+    duckVolumeForListening()
+    voiceEngine.startLiveCapture(
+      mode: .assistant,
+      onPartial: { [weak self] _ in
+        self?.voiceNotice = nil
+      },
+      onFinal: { [weak self] transcript in
+        guard let self else { return }
+        self.restoreDuckedVolumeIfNeeded()
+        let cleaned = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+          if self.presentationStyle == .voiceCompact { self.closeOverlay() }
+          return
+        }
+        self.submitCommand(cleaned, autoDismissOnSuccess: self.presentationStyle == .voiceCompact)
+      },
+      onError: { [weak self] message in
+        guard let self else { return }
+        self.restoreDuckedVolumeIfNeeded()
+        self.voiceNotice = message
+        self.scheduleAutoDismiss(afterSeconds: 3.5)
+      }
+    )
+  }
+
+  func markUserMutatedVolume() {
+    userMutatedVolumeInTurn = true
+    duckedOriginalVolume = nil
+  }
+
+  private func duckVolumeForListening() {
+    guard let model, model.playbackPresented, !model.paused else { return }
+    let current = model.playbackVolume
+    guard current > 0.18 else { return }
+    if duckedOriginalVolume == nil {
+      duckedOriginalVolume = current
+      let ducked = max(0.12, current * 0.22)
+      model.setPlaybackVolume(ducked)
+    }
+  }
+
+  private func restoreDuckedVolumeIfNeeded() {
+    guard let saved = duckedOriginalVolume else { return }
+    duckedOriginalVolume = nil
+    if !userMutatedVolumeInTurn {
+      model?.setPlaybackVolume(saved)
+    }
+  }
+
+  private func cancelAutoDismiss() {
+    autoDismissTask?.cancel()
+    autoDismissTask = nil
+  }
+
+  private func scheduleAutoDismiss(afterSeconds seconds: Double) {
+    cancelAutoDismiss()
+    autoDismissTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(seconds))
+      guard let self, !Task.isCancelled else { return }
+      guard self.isOverlayPresented,
+            !self.voiceEngine.isListening,
+            self.runtimeState != "running",
+            self.presentationStyle == .voiceCompact else { return }
+      self.closeOverlay()
+    }
+  }
+
+  func handleOverlayNavigation(_ action: InputAction) {
+    guard let model else { return }
+    cancelAutoDismiss()
+    switch action {
+    case .back:
+      if voiceEngine.isListening {
+        voiceEngine.cancel()
+        restoreDuckedVolumeIfNeeded()
+        closeOverlay()
+      } else {
+        closeOverlay()
+      }
+    case .up:
+      expandToInteractivePanel()
+      if overlayQuickSelection >= 0 {
+        overlayQuickSelection = -1
+      } else if overlayQuickSelection == -1 {
+        overlayQuickSelection = -2
+      }
+    case .down:
+      expandToInteractivePanel()
+      if overlayQuickSelection == -2 {
+        overlayQuickSelection = -1
+      } else if overlayQuickSelection == -1 {
+        overlayQuickSelection = 0
+      }
+    case .left:
+      expandToInteractivePanel()
+      if overlayQuickSelection > 0 {
+        overlayQuickSelection -= 1
+      }
+    case .right:
+      expandToInteractivePanel()
+      if overlayQuickSelection >= 0 && overlayQuickSelection < quickCommands.count - 1 {
+        overlayQuickSelection += 1
+      }
+    case .select:
+      if voiceEngine.isListening {
+        voiceEngine.stopAndCommit()
+        return
+      }
+      if presentationStyle == .voiceCompact {
+        startVoiceListening()
+        return
+      }
+      if overlayQuickSelection == -2 {
+        openSettings()
+      } else if overlayQuickSelection == -1 {
+        model.presentAssistantPromptInput()
+      } else if overlayQuickSelection >= 0 && overlayQuickSelection < quickCommands.count {
+        submitCommand(quickCommands[overlayQuickSelection], autoDismissOnSuccess: false)
+      }
+    default:
+      break
+    }
+  }
+
+  func handleSettingsNavigation(_ action: InputAction) {
+    guard let model else { return }
+    let count = 7
+    switch action {
+    case .back:
+      closeSettings()
+    case .up:
+      settingsSelection = max(0, settingsSelection - 1)
+    case .down:
+      settingsSelection = min(count - 1, settingsSelection + 1)
+    case .select:
+      switch settingsSelection {
+      case 0:
+        var next = config
+        next.provider = next.provider == .deepseekOfficial ? .openaiCompatible : .deepseekOfficial
+        next.model = next.provider.defaultModel
+        next.baseURL = ""
+        saveConfig(next)
+      case 1:
+        model.presentAssistantModelInput()
+      case 2:
+        model.presentAssistantAPIKeyInput()
+      case 3:
+        model.presentAssistantBaseURLInput()
+      case 4:
+        Task {
+          let mic = await SystemPermissions.requestMicrophoneForSetup()
+          let speech = await SystemPermissions.requestSpeechRecognitionForSetup()
+          await MainActor.run {
+            self.objectWillChange.send()
+            if mic == .denied { SystemPermissions.openPrivacyPane("Privacy_Microphone") }
+            else if speech == .denied { SystemPermissions.openPrivacyPane("Privacy_SpeechRecognition") }
+            model.showToast(mic == .granted && speech == .granted ? L("语音识别与麦克风已授权") : L("请在系统设置中允许麦克风与语音识别"))
+          }
+        }
+      case 5:
+        resetSession()
+        model.showToast(L("已重置助手对话"))
+      case 6:
+        Task { await restartRuntime() }
+        model.showToast(L("正在重启 DeepSeek Harness…"))
+      default:
+        break
+      }
+    default:
+      break
+    }
   }
 
   // MARK: - Runtime Lifecycle
 
-  func ensureRuntimeStarted(silent: Bool = false) async {
-    if isInitialized, let proc = process, proc.isRunning {
-      if runtimeState != "running" { runtimeState = "ready" }
-      return
-    }
+  func ensureRuntimeStarted(silent: Bool) async {
     guard let model else { return }
+    if isInitialized, let proc = process, proc.isRunning { return }
+    guard runtimeState != "starting" else { return }
+
     guard let nodePath = Self.resolveNodeExecutable(),
           let dshPath = Self.resolveDSHBinPath() else {
       runtimeState = "missing-runtime"
-      if !silent { statusMessage = L("未检测到 DeepSeek Harness 运行时") }
+      if !silent {
+        statusMessage = L("未检测到 DeepSeek Harness 运行时（请安装 Node 24 与 @deepseek-ai/dsh）")
+      }
       return
     }
 
     runtimeState = "starting"
-    if !silent { statusMessage = L("正在启动 DeepSeek Harness 引擎…") }
+    statusMessage = L("正在启动 DeepSeek Harness…")
 
     do {
       try FileManager.default.createDirectory(at: Self.dshHomeDirectory, withIntermediateDirectories: true)
-      if let srcPlugin = Self.resolveSourcePluginPath(), srcPlugin != Self.runtimePluginURL.path {
-        try? FileManager.default.removeItem(at: Self.runtimePluginURL)
-        try FileManager.default.copyItem(atPath: srcPlugin, toPath: Self.runtimePluginURL.path)
+
+      if let srcPlugin = Self.resolveSourcePluginPath() {
+        let srcURL = URL(fileURLWithPath: srcPlugin)
+        if FileManager.default.fileExists(atPath: Self.runtimePluginURL.path) {
+          try FileManager.default.removeItem(at: Self.runtimePluginURL)
+        }
+        try FileManager.default.copyItem(at: srcURL, to: Self.runtimePluginURL)
       }
+      guard FileManager.default.fileExists(atPath: Self.runtimePluginURL.path) else {
+        throw MTVError.message(L("未找到 MacTV 控制插件文件"))
+      }
+
       let yaml = DeepSeekHarnessPatchBuilder.buildPatchYAML(
         pluginPath: Self.runtimePluginURL.path,
         config: config
@@ -307,6 +559,9 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
   }
 
   func shutdownSync() {
+    cancelAutoDismiss()
+    voiceEngine.cancel()
+    restoreDuckedVolumeIfNeeded()
     isInitialized = false
     stdoutTask?.cancel(); stdoutTask = nil
     stderrTask?.cancel(); stderrTask = nil
@@ -328,18 +583,25 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
 
   // MARK: - Sending User Prompts
 
-  func submitCommand(_ rawText: String) {
+  func submitCommand(_ rawText: String, autoDismissOnSuccess: Bool = false) {
     let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
     draftText = ""
+    voiceNotice = nil
+    cancelAutoDismiss()
     Task { [weak self] in
-      await self?.runPrompt(text)
+      guard let self else { return }
+      let res = await self.runPrompt(text)
+      if autoDismissOnSuccess && res.ok && !res.tools.isEmpty && self.presentationStyle == .voiceCompact {
+        self.scheduleAutoDismiss(afterSeconds: 4.5)
+      }
     }
   }
 
   /// Sends a natural-language instruction through DeepSeek Harness and returns the final assistant reply.
   @discardableResult
   func runPrompt(_ text: String) async -> (ok: Bool, reply: String, tools: [String]) {
+    userMutatedVolumeInTurn = false
     guard hasAPIKey else {
       let msg = L("请先在「设置 → 通用设置 → AI 控制助手」配置 API Key")
       turns.append(DeepSeekAssistantTurn(userText: text, replyText: "", isFinished: true, errorText: msg))
@@ -348,7 +610,7 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
     }
 
     await ensureRuntimeStarted(silent: false)
-    guard isInitialized, process?.isRunning == true else {
+    guard isInitialized else {
       let msg = statusMessage.isEmpty ? L("DeepSeek Harness 未就绪") : statusMessage
       turns.append(DeepSeekAssistantTurn(userText: text, replyText: "", isFinished: true, errorText: msg))
       return (false, msg, [])
@@ -356,37 +618,40 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
 
     let turn = DeepSeekAssistantTurn(userText: text)
     turns.append(turn)
-    if turns.count > 16 { turns.removeFirst(turns.count - 16) }
+    if turns.count > 12 { turns.removeFirst(turns.count - 12) }
+    let turnID = turn.id
     runtimeState = "running"
-    statusMessage = L("正在理解并执行…")
+    statusMessage = L("正在思考…")
 
     do {
       let promptID = allocateRPCID()
       let promptData = try DeepSeekJSONRPCProtocol.encodeSessionPrompt(id: promptID, sessionId: sessionID, text: text)
-      _ = try await sendRPC(id: promptID, payload: promptData, timeoutSeconds: 15)
+      _ = try await sendRPC(id: promptID, payload: promptData, timeoutSeconds: 20)
 
       let waitID = allocateRPCID()
       let waitData = try DeepSeekJSONRPCProtocol.encodeSessionWait(id: waitID, sessionId: sessionID)
-      _ = try await sendRPC(id: waitID, payload: waitData, timeoutSeconds: 90)
+      _ = try await sendRPC(id: waitID, payload: waitData, timeoutSeconds: 75)
 
-      if let idx = turns.firstIndex(where: { $0.id == turn.id }) {
+      if let idx = turns.firstIndex(where: { $0.id == turnID }) {
         turns[idx].isFinished = true
-        let finalReply = turns[idx].replyText.isEmpty ? L("已完成操作") : turns[idx].replyText
-        turns[idx].replyText = finalReply
-        let usedTools = turns[idx].tools.map(\.label)
+        let finalReply = turns[idx].replyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let usedTools = turns[idx].tools.map(\.name)
+        if finalReply.isEmpty && turns[idx].errorText == nil {
+          turns[idx].replyText = usedTools.isEmpty ? L("已完成") : L("已执行完成")
+        }
         runtimeState = "ready"
-        statusMessage = L("已就绪")
-        return (true, finalReply, usedTools)
+        statusMessage = L("DeepSeek Harness 已就绪")
+        return (true, turns[idx].replyText, usedTools)
       }
       runtimeState = "ready"
-      return (true, L("已完成操作"), [])
+      return (true, "", [])
     } catch {
       let errMsg = error.localizedDescription
-      if let idx = turns.firstIndex(where: { $0.id == turn.id }) {
-        turns[idx].isFinished = true
+      if let idx = turns.firstIndex(where: { $0.id == turnID }) {
         turns[idx].errorText = errMsg
+        turns[idx].isFinished = true
       }
-      runtimeState = "ready"
+      runtimeState = isInitialized ? "ready" : "error"
       statusMessage = errMsg
       return (false, errMsg, [])
     }
@@ -491,18 +756,19 @@ struct DeepSeekAssistantTurn: Identifiable, Equatable {
       } else if status == "idle" && runtimeState == "running" {
         runtimeState = "ready"
       }
-    case let .toolCall(sid, callId, name, _):
+    case let .toolCall(sid, callId, name, arguments):
       guard sid == sessionID, !turns.isEmpty else { return }
       let idx = turns.count - 1
+      let label = DeepSeekJSONRPCProtocol.displayLabel(forToolName: name, argumentsJSON: arguments)
       let trace = DeepSeekToolCallTrace(
         id: callId.isEmpty ? UUID().uuidString : callId,
         name: name,
-        label: DeepSeekJSONRPCProtocol.displayLabel(forToolName: name),
+        label: label,
         completed: false,
         isError: false
       )
       turns[idx].tools.append(trace)
-      statusMessage = L("正在执行：\(trace.label)…")
+      statusMessage = L("正在\(label)…")
     case let .toolResult(sid, callId, _, _, isError):
       guard sid == sessionID, !turns.isEmpty else { return }
       let idx = turns.count - 1

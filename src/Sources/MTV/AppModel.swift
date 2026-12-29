@@ -1219,9 +1219,14 @@ struct LibraryScanObservation: Codable {
       let voiceWindow = event.window ?? NSApp.keyWindow
       if NSApp.isActive, voiceWindow?.identifier?.rawValue == "MTVMainWindow",
         voiceWindow?.attachedSheet == nil, let self {
-        if self.keyboardVisible, self.dictationKey.consume(event, onTrigger: {
-          if !self.login.isPresented && !self.keyboardSecret { self.requestSystemDictation() }
-        }) { return nil }
+        if self.dictationKey.routeEvent(
+          event,
+          keyboardVisible: self.keyboardVisible,
+          keyboardSecret: self.keyboardSecret,
+          loginPresented: self.login.isPresented,
+          onDictation: { self.requestSystemDictation() },
+          onAssistant: { self.deepSeekHarness.handleRemoteVoiceKeyPressed() }
+        ) { return nil }
       }
       guard event.type == .keyDown else { return event }
       guard NSApp.isActive, event.window?.identifier?.rawValue == "MTVMainWindow",
@@ -4380,6 +4385,54 @@ struct LibraryScanObservation: Codable {
     keyboardSession = UUID()
     keyboardVisible = true
   }
+  /// Processes a real local audio file through MacTV's on-device SFSpeechRecognizer using the exact
+  /// context-sensitive voice routing rule:
+  /// - Active text input -> voice dictation into inputText (never opens AI assistant).
+  /// - No active text input -> opens compact AI assistant and executes the recognized voice command.
+  func handleVoiceAudioFile(url: URL, executeAssistant: Bool = true) async -> [String: Any] {
+    if keyboardVisible {
+      guard !keyboardSecret, !login.isPresented else {
+        return ["ok": false, "route": "ignored", "error": "secret-or-login-active"]
+      }
+      let res = await deepSeekHarness.voiceEngine.transcribeAudioFile(url: url, mode: .dictation)
+      guard res.ok, !res.transcript.isEmpty else {
+        return ["ok": false, "route": "dictation", "transcript": res.transcript, "error": res.error ?? "empty"]
+      }
+      acceptSystemText(res.transcript)
+      return [
+        "ok": true,
+        "route": "dictation",
+        "transcript": res.transcript,
+        "inputText": inputText,
+        "assistantOpened": deepSeekHarness.isOverlayPresented,
+      ]
+    }
+    guard !login.isPresented else {
+      return ["ok": false, "route": "ignored", "error": "login-active"]
+    }
+    deepSeekHarness.openOverlay(style: .voiceCompact)
+    let res = await deepSeekHarness.voiceEngine.transcribeAudioFile(url: url, mode: .assistant)
+    guard res.ok, !res.transcript.isEmpty else {
+      return ["ok": false, "route": "assistant", "transcript": res.transcript, "error": res.error ?? "empty"]
+    }
+    if !executeAssistant {
+      return ["ok": true, "route": "assistant", "transcript": res.transcript, "assistantOpened": deepSeekHarness.isOverlayPresented]
+    }
+    let turn = await deepSeekHarness.runPrompt(res.transcript)
+    return [
+      "ok": turn.ok,
+      "route": "assistant",
+      "transcript": res.transcript,
+      "reply": turn.reply,
+      "tools": turn.tools,
+      "section": section.rawValue,
+      "activePlugin": activePlugin?.id ?? "",
+      "playbackPresented": playbackPresented,
+      "playbackTitle": playbackTitle,
+      "volumePercent": Int(round(playbackVolume * 100)),
+    ]
+  }
+
   func presentAssistantBaseURLInput() {
     textEntryTarget = .assistantBaseURL
     inputText = deepSeekHarness.config.baseURL

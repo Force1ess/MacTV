@@ -684,18 +684,48 @@ import MTVCore
         "hasAPIKey": model.deepSeekHarness.hasAPIKey,
         "bridgePort": Int(model.deepSeekHarness.bridgePort),
         "overlayPresented": model.deepSeekHarness.isOverlayPresented,
+        "presentationStyle": model.deepSeekHarness.presentationStyle.rawValue,
+        "isListening": model.deepSeekHarness.voiceEngine.isListening,
         "settingsPresented": model.deepSeekHarness.isSettingsPresented,
         "provider": model.deepSeekHarness.config.provider.rawValue,
         "model": model.deepSeekHarness.config.effectiveModel,
         "statusMessage": model.deepSeekHarness.statusMessage,
+        "turnsCount": model.deepSeekHarness.turns.count,
+        "micAuth": SystemPermissions.microphoneStatus().label,
+        "speechAuth": SystemPermissions.speechRecognitionStatus().label,
       ]
       accepted = true
     case "assistant.open":
-      model.deepSeekHarness.openOverlay(); accepted = true
+      let style: DeepSeekHarnessController.PresentationStyle = (args["style"] == "compact") ? .voiceCompact : .interactivePanel
+      model.deepSeekHarness.openOverlay(style: style); accepted = true
     case "assistant.close":
       model.deepSeekHarness.closeOverlay(); model.deepSeekHarness.closeSettings(); accepted = true
     case "assistant.settings":
       model.deepSeekHarness.openSettings(); accepted = true
+    case "assistant.reset":
+      model.deepSeekHarness.resetSession(); accepted = true
+    case "assistant.prompt":
+      guard let promptText = args["text"], !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return failure("missing-text")
+      }
+      if args["showOverlay"] == "true" {
+        model.deepSeekHarness.openOverlay(style: .voiceCompact)
+      }
+      let turn = await model.deepSeekHarness.runPrompt(promptText)
+      result = [
+        "ok": turn.ok,
+        "reply": turn.reply,
+        "tools": turn.tools,
+        "section": model.section.rawValue,
+        "activePlugin": model.activePlugin?.id ?? "",
+        "playbackPresented": model.playbackPresented,
+        "playbackTitle": model.playbackTitle,
+        "paused": model.paused,
+        "volumePercent": Int(round(model.playbackVolume * 100)),
+        "appearance": model.appearance.rawValue,
+        "loudnessEqualization": model.loudnessEqualization,
+      ]
+      accepted = true
     case "assistant.tool":
       guard let action = args["action"], !action.isEmpty else { return failure("missing-action") }
       var toolArgs: [String: Any] = [:]
@@ -704,6 +734,32 @@ import MTVCore
         toolArgs = parsed
       }
       result = await model.deepSeekHarness.executeBridgeToolDirectly(action: action, arguments: toolArgs)
+      accepted = true
+    case "voice.press":
+      let route = VoiceTriggerRouter.route(
+        keyboardVisible: model.keyboardVisible,
+        keyboardSecret: model.keyboardSecret,
+        loginPresented: model.login.isPresented,
+        isFnKey: true,
+        macOSHandlesFnDictationNatively: RemoteDictationKey.macOSHandlesFnDictationNatively()
+      )
+      switch route {
+      case .deferToSystemDictation, .triggerAppDictation:
+        result = ["route": "dictation", "keyboardVisible": model.keyboardVisible, "assistantOpened": model.deepSeekHarness.isOverlayPresented]
+      case .triggerVoiceAssistant:
+        model.deepSeekHarness.openOverlay(style: .voiceCompact)
+        if args["startMic"] == "true" {
+          model.deepSeekHarness.startVoiceListening()
+        }
+        result = ["route": "assistant", "keyboardVisible": model.keyboardVisible, "assistantOpened": model.deepSeekHarness.isOverlayPresented, "presentationStyle": model.deepSeekHarness.presentationStyle.rawValue]
+      case .ignore:
+        result = ["route": "ignore", "keyboardVisible": model.keyboardVisible, "assistantOpened": model.deepSeekHarness.isOverlayPresented]
+      }
+      accepted = true
+    case "voice.audio":
+      guard let path = args["path"], !path.isEmpty else { return failure("missing-path") }
+      let executeAssistant = args["execute"] != "false"
+      result = await model.handleVoiceAudioFile(url: URL(fileURLWithPath: path), executeAssistant: executeAssistant)
       accepted = true
     default: return failure("unknown-command")
     }
